@@ -183,3 +183,24 @@ export function superficieHa(anillo: readonly Punto[]): number {
 }
 
 export const categoriaDeIndice = (i: number): Categoria | null => CATEGORIAS[i] ?? null;
+
+/* ───────────────────────── Plano propio de la cooperativa ───────────────────────── */
+
+export const CLASES_CALLE = ['ruta', 'avenida', 'calle', 'camino'] as const;
+export type ClaseCalle = (typeof CLASES_CALLE)[number];
+
+/**
+ * Calles y espacios verdes cargados por la cooperativa, para las localidades que el mapa base no
+ * tiene dibujadas (o tiene mal). Cuando hay plano propio, el mapa muestra estas calles en lugar de
+ * las del mapa base. Todas las coordenadas son [lng, lat].
+ */
+export interface PlanoPropio {
+  /** Nombre de la localidad, como va en el cartel del mapa. */
+  nombre: string;
+  centro: [number, number];
+  calles: { n: string | null; c: ClaseCalle; g: [number, number][] }[];
+  /** Plazas y parques: contorno cerrado. */
+  verdes: { n: string | null; g: [number, number][] }[];
+  /** Contorno de cada parte del casco urbano. */
+  casco: [number, number][][];
+}

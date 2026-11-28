@@ -9,7 +9,7 @@ import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type GeoJS
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Feature, FeatureCollection, Polygon } from 'geojson';
 import { ChevronDown, ChevronUp, Layers, MapPinOff, Moon, Pause, PenLine, Play, Plane, SlidersHorizontal, Sun, Sunrise, Sunset, Undo2 } from 'lucide-react';
-import { formatNumber, LOCALE, puntoEnPoligono, superficieHa, TIMEZONE, type MapaCapas, type MapaConexiones, type MapaLecturas } from '@shared';
+import { formatNumber, LOCALE, puntoEnPoligono, superficieHa, TIMEZONE, type MapaCapas, type MapaConexiones, type MapaLecturas, type PlanoPropio } from '@shared';
 import { api, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { SERVICIO_CORTO } from '../../components/servicios';
@@ -19,6 +19,7 @@ import { construirDatos, medioDe, type DatosMapa } from './casas';
 import { BotonCapa, filtrosActivos, PanelCapas, PanelFiltros, tarjeta, TarjetaLeyenda, type Capas } from './controles';
 import {
   aplicarHora,
+  aplicarPlano,
   CAPAS_DE_CASAS,
   coloresPara,
   crearEstilo,
@@ -35,6 +36,7 @@ import {
   rampaDeCalor,
 } from './estilo';
 import { FichaCasa, FichaReclamo, ResumenDeArea } from './paneles';
+import { usePlano } from './plano';
 import { faseDelDia, formatHora, horaArgentina, hoyALas, nombreDeFase, posicionDelSol } from './sol';
 import { armarCalor, armarVista, COLORES, leyendaDe, porCasa, SIN_FILTROS, type Calor, type Filtros, type Modo } from './vista';
 
@@ -52,8 +54,10 @@ const coleccion = (features: Feature[]): FeatureCollection => ({ type: 'FeatureC
 
 export function MapaPage() {
   const query = useQuery({ queryKey: ['mapa'], queryFn: () => api.get<MapaConexiones>('/mapa/conexiones'), staleTime: 60_000 });
+  // Si el plano no llega, el mapa se abre igual con las calles del mapa base.
+  const plano = usePlano();
 
-  if (query.isPending) return <Skeleton className="size-full rounded-none" />;
+  if (query.isPending || plano.isPending) return <Skeleton className="size-full rounded-none" />;
   if (query.isError) {
     return (
       <div className="grid size-full place-items-center">
@@ -72,7 +76,7 @@ export function MapaPage() {
       </div>
     );
   }
-  return <MapaVivo mapa={query.data} />;
+  return <MapaVivo mapa={query.data} plano={plano.data ?? null} />;
 }
 
 /** Los cortes programados, como contornos de las zonas afectadas más un cartel en el medio de cada una. */
@@ -89,7 +93,7 @@ function cortesComoCapa(mapa: MapaConexiones, cortes: MapaCapas['cortes']): Feat
   return coleccion(features);
 }
 
-function MapaVivo({ mapa }: { mapa: MapaConexiones }) {
+function MapaVivo({ mapa, plano }: { mapa: MapaConexiones; plano: PlanoPropio | null }) {
   const datos: DatosMapa = useMemo(() => construirDatos(mapa), [mapa]);
   const centro = datos.centro!;
   const contenedor = useRef<HTMLDivElement>(null);
@@ -206,6 +210,7 @@ function MapaVivo({ mapa }: { mapa: MapaConexiones }) {
     nuevo.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
 
     nuevo.on('load', () => {
+      if (plano) aplicarPlano(nuevo, plano, faseRef.current);
       fuente(nuevo, FUENTE_ZONAS).setData(datos.zonas);
       fuente(nuevo, FUENTE_RUTAS).setData(datos.rutas);
       setMap(nuevo);
@@ -284,7 +289,7 @@ function MapaVivo({ mapa }: { mapa: MapaConexiones }) {
       setMap((actual) => (actual === nuevo ? null : actual));
       nuevo.remove();
     };
-  }, [datos]);
+  }, [datos, plano]);
 
   /* ── Las casas: se vuelven a pintar con cada filtro y cada dato nuevo ── */
   useEffect(() => {

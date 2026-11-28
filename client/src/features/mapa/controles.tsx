@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Radio, type LucideIcon } from 'lucide-react';
 import { CATEGORIA_ETIQUETA, CATEGORIAS, formatMoney, formatNumber, nombreDeMes, type MapaConexiones, type MapaLecturas } from '@shared';
+import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/cn';
 import { SERVICIO_CORTO, SERVICIO_ICON } from '../../components/servicios';
 import { Check } from '../../components/ui';
@@ -160,6 +161,10 @@ export function TarjetaLeyenda({ modo, setModo, filtros, cambiar, leyenda, conte
   // En el celular la tarjeta arranca plegada (qué se mira y el resumen): entera tapa medio mapa.
   const [abierta, setAbierta] = useState(false);
   const plegable = !abierta && 'max-sm:hidden';
+  // Solo los servicios que la cooperativa presta: si no da TV, no hay nada que filtrar por TV.
+  const { me } = useAuth();
+  const presta = me?.cooperativa?.servicios;
+  const filtrosDeServicio = FILTROS_SERVICIO.filter((s) => s === 'todos' || !presta || presta.includes(s));
   return (
     <section aria-label="Conexiones en el mapa" className={cn(tarjeta, 'max-w-full p-2.5')}>
       <div className="mb-2 flex items-center justify-between gap-2 max-sm:mb-1">
@@ -194,7 +199,7 @@ export function TarjetaLeyenda({ modo, setModo, filtros, cambiar, leyenda, conte
       </div>
 
       <div role="group" aria-label="Servicio" className={cn('flex flex-wrap gap-1', plegable)}>
-        {FILTROS_SERVICIO.map((s) => {
+        {filtrosDeServicio.map((s) => {
           const Icon = s === 'todos' ? null : SERVICIO_ICON[s];
           return (
             <button

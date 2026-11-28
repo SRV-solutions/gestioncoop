@@ -10,8 +10,11 @@ export interface DatosCalles {
   /** [lng, lat] del centro de la localidad. */
   centro: [number, number];
   zonas: { nombre: string; tipo: TipoZona; ancla: [number, number] }[];
-  /** n = nombre, t = tipo de vía de OSM, u = 1 si es urbana, g = puntos [lng, lat]. */
-  calles: { n: string | null; t: string; u: number; g: [number, number][] }[];
+  /**
+   * n = nombre, t = tipo de vía de OSM, u = 1 si es urbana, g = puntos [lng, lat].
+   * l = el único lado con casas (1 = a la izquierda yendo en el sentido de `g`); sin `l`, los dos.
+   */
+  calles: { n: string | null; t: string; u: number; g: [number, number][]; l?: 1 | -1 }[];
 }
 
 export interface OpcionesPadron {
@@ -26,6 +29,22 @@ export interface OpcionesPadron {
    * tenga energía, agua, internet y sepelio, así su portal muestra un poco de todo.
    */
   socioDemo?: { nombre: string; email: string };
+  /**
+   * Qué parte de las casas tiene cada servicio. Lo que no se indica queda con las proporciones del
+   * SPEC (las de Dos de Mayo): agua en el 86 % del casco urbano, internet en la mitad, TV y sepelio.
+   */
+  servicios?: {
+    /** Parte de las casas con agua (0 a 1). */
+    agua?: number;
+    /** La red de agua también llega a la zona rural. */
+    aguaEnRural?: boolean;
+    /** Parte de las casas del casco urbano con internet (0 a 1). */
+    internet?: number;
+    /** La cooperativa da TV. */
+    tv?: boolean;
+    /** Parte de las personas adheridas al sepelio (0 a 1). */
+    sepelio?: number;
+  };
 }
 
 export interface MedidorGen {
@@ -201,6 +220,7 @@ function lugaresPosibles(datos: DatosCalles, azar: Azar, toXY: (p: [number, numb
       while (proximo <= avance + largo && proximo <= total - margen) {
         const t = proximo - avance;
         for (const lado of [1, -1] as const) {
+          if (calle.l !== undefined && calle.l !== lado) continue; // del otro lado hay una plaza
           const ancha = calle.t === 'trunk' || calle.t === 'primary';
           const retiro = urbano ? (ancha ? 22 : 12) + azar.next() * 5 : 22 + azar.next() * 25;
           const xy: XY = [a[0] + ux * t - uy * retiro * lado, a[1] + uy * t + ux * retiro * lado];
@@ -311,6 +331,7 @@ export function generarPadron(datos: DatosCalles, opciones: OpcionesPadron): Pad
   const hoy = opciones.hoy ?? '2026-11-20';
   const { toXY, toLngLat } = proyeccion(datos.centro);
   const g = generador(azar);
+  const parte = { agua: 0.86, aguaEnRural: false, internet: 0.5, tv: true, sepelio: 0.53, ...opciones.servicios };
 
   /* ── 1. Dónde va cada casa ── */
   const hayRural = datos.zonas.some((z) => z.tipo === 'rural');
@@ -502,8 +523,8 @@ export function generarPadron(datos: DatosCalles, opciones: OpcionesPadron): Pad
         },
       ];
 
-      // Agua, internet y TV: solo donde llega la red (zona urbana).
-      if (urbano && azar.chance(0.86)) {
+      // Agua, internet y TV: solo donde llega la red (zona urbana, salvo que el agua también llegue al campo).
+      if ((urbano || parte.aguaEnRural) && azar.chance(parte.agua)) {
         const alta = fechaEntre(azar, posterior(altaEnergia, '1988-01-01'), hoy);
         const a = azar.next();
         const estado: EstadoServicio = deBaja ? 'baja' : a < 0.015 ? 'cortado' : a < 0.025 ? 'suspendido' : 'activo';
@@ -518,7 +539,7 @@ export function generarPadron(datos: DatosCalles, opciones: OpcionesPadron): Pad
           medidores: medidoresDe(alta, 'Chorro múltiple ½"', 1, () => String((medidorAgua += azar.int(1, 9))).padStart(10, '0')),
         });
       }
-      const conInternet = urbano && azar.chance(0.5);
+      const conInternet = urbano && azar.chance(parte.internet);
       if (conInternet) {
         servicios.push({
           servicio: 'internet',
@@ -531,7 +552,7 @@ export function generarPadron(datos: DatosCalles, opciones: OpcionesPadron): Pad
           medidores: [],
         });
       }
-      if (urbano && azar.chance(conInternet ? 0.55 : 0.09)) {
+      if (parte.tv && urbano && azar.chance(conInternet ? 0.55 : 0.09)) {
         servicios.push({
           servicio: 'tv',
           categoria: null,
@@ -564,7 +585,7 @@ export function generarPadron(datos: DatosCalles, opciones: OpcionesPadron): Pad
 
   /* ── 6. Sepelio: algo más de la mitad de las personas, con 1 a 4 adherentes ── */
   socios.forEach((titular, index) => {
-    if (titular.tipo !== 'persona' || titular.estado === 'baja' || !azar.chance(0.53)) return;
+    if (titular.tipo !== 'persona' || titular.estado === 'baja' || !azar.chance(parte.sepelio)) return;
     const conexion = conexiones[primeraConexion.get(index)!]!;
     const alta = fechaEntre(azar, posterior(conexion.servicios[0]!.fechaAlta, '1995-01-01'), hoy);
     conexion.servicios.push({ servicio: 'sepelio', categoria: null, plan: null, estado: 'activo', fechaAlta: alta, fechaBaja: null, tieneSubsidio: false, medidores: [] });

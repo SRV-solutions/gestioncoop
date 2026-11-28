@@ -4,7 +4,9 @@
 // Datos del mapa base: teselas vectoriales de OpenFreeMap (esquema OpenMapTiles, datos de
 // OpenStreetMap). Sin clave ni registro; la atribución la muestra MapLibre sola.
 // Relieve: Terrain Tiles de AWS Open Data (formato "terrarium").
-import type { GeoJSONSourceSpecification, LayerSpecification, LightSpecification, Map, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl';
+import type { Feature } from 'geojson';
+import type { FilterSpecification, GeoJSONSourceSpecification, LayerSpecification, LightSpecification, Map, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl';
+import type { PlanoPropio } from '@shared';
 import type { Sol } from './sol';
 
 type RGB = [number, number, number];
@@ -217,6 +219,22 @@ const PINTURA: [capa: string, propiedad: string, color: ClaveColor][] = [
   ['dibujo-linea', 'line-color', 'dibujo'],
   ['dibujo-puntos', 'circle-color', 'dibujo'],
   ['dibujo-puntos', 'circle-stroke-color', 'halo'],
+  // Plano propio de la cooperativa (solo si tiene uno: ver aplicarPlano)
+  ['plano-casco', 'fill-color', 'urbano'],
+  ['plano-verde', 'fill-color', 'parque'],
+  ['plano-camino', 'line-color', 'senda'],
+  ['plano-calle-borde', 'line-color', 'calleBorde'],
+  ['plano-calle', 'line-color', 'calle'],
+  ['plano-avenida-borde', 'line-color', 'calleBorde'],
+  ['plano-avenida', 'line-color', 'calle'],
+  ['plano-ruta-borde', 'line-color', 'rutaBorde'],
+  ['plano-ruta', 'line-color', 'ruta'],
+  ['plano-nombres-calles', 'text-color', 'textoSuave'],
+  ['plano-nombres-calles', 'text-halo-color', 'halo'],
+  ['plano-nombres-plazas', 'text-color', 'textoSuave'],
+  ['plano-nombres-plazas', 'text-halo-color', 'halo'],
+  ['plano-lugar', 'text-color', 'texto'],
+  ['plano-lugar', 'text-halo-color', 'halo'],
 ];
 
 // Grosor de calles y rutas según el zoom. El borde es la misma curva, un poco más ancha
@@ -224,6 +242,7 @@ const PINTURA: [capa: string, propiedad: string, color: ClaveColor][] = [
 const grosor = (base: number, puntos: [zoom: number, ancho: number][], extra = 0) =>
   ['interpolate', ['exponential', base], ['zoom'], ...puntos.flatMap(([z, w]) => [z, w + extra])] as unknown as number;
 const PUNTOS_CALLE: [number, number][] = [[11, 0.4], [14, 2.2], [16, 7], [18, 22]];
+const PUNTOS_AVENIDA: [number, number][] = [[10, 0.5], [14, 3.2], [16, 10], [18, 30]];
 const PUNTOS_RUTA: [number, number][] = [[8, 0.8], [12, 2.2], [14, 4.5], [16, 12], [18, 30]];
 const GROSOR_CALLE = grosor(1.6, PUNTOS_CALLE);
 const GROSOR_RUTA = grosor(1.6, PUNTOS_RUTA);
@@ -416,8 +435,9 @@ export function crearEstilo(fase: number): StyleSpecification {
 
   // Colores de la paleta
   for (const [capa, propiedad, color] of PINTURA) {
-    const layer = capas.find((l) => l.id === capa) as { paint: Record<string, unknown> };
-    layer.paint[propiedad] = c[color];
+    // Las capas del plano propio no están en el estilo: las agrega aplicarPlano.
+    const layer = capas.find((l) => l.id === capa) as { paint: Record<string, unknown> } | undefined;
+    if (layer) layer.paint[propiedad] = c[color];
   }
   const pintura = (id: string) => (capas.find((l) => l.id === id) as { paint: Record<string, unknown> }).paint;
   pintura('casas')['fill-extrusion-color'] = porEstado(c);
@@ -509,4 +529,100 @@ export function aplicarHora(map: Map, fase: number, sol: Sol, lecturas = false):
   map.setPaintProperty('relieve', 'hillshade-exaggeration', 0.42 - 0.12 * fase);
   map.setSky(cielo(c, fase));
   map.setLight(luz(c, fase, sol));
+}
+
+/* ───────────────────────── Plano propio ───────────────────────── */
+
+const FUENTE_PLANO_AREAS = 'plano-areas';
+const FUENTE_PLANO_CALLES = 'plano-calles';
+const FUENTE_PLANO_NOMBRES = 'plano-nombres';
+/** Calles, sendas, edificios y nombres del mapa base: con plano propio no se muestran. */
+const BASE_QUE_REEMPLAZA = ['senda', 'calle-borde', 'calle', 'edificios', 'nombres-calles'];
+
+/**
+ * Dibuja el plano de la cooperativa (sus calles, plazas y el cartel de la localidad) en lugar de las
+ * calles del mapa base. Se llama una vez, con el mapa ya cargado; los colores siguen a la hora del
+ * día igual que el resto (aplicarHora).
+ */
+export function aplicarPlano(map: Map, plano: PlanoPropio, fase: number): void {
+  if (map.getSource(FUENTE_PLANO_CALLES)) return;
+  const c = coloresPara(fase);
+  const area = (t: 'casco' | 'verde', g: [number, number][]): Feature => ({ type: 'Feature', properties: { t }, geometry: { type: 'Polygon', coordinates: [g] } });
+  const medio = (g: [number, number][]): [number, number] => [g.reduce((t, p) => t + p[0], 0) / g.length, g.reduce((t, p) => t + p[1], 0) / g.length];
+
+  map.addSource(FUENTE_PLANO_AREAS, { type: 'geojson', data: { type: 'FeatureCollection', features: [...plano.casco.map((g) => area('casco', g)), ...plano.verdes.map((v) => area('verde', v.g))] } });
+  map.addSource(FUENTE_PLANO_CALLES, {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: plano.calles.map((x): Feature => ({ type: 'Feature', properties: { c: x.c, n: x.n ?? '' }, geometry: { type: 'LineString', coordinates: x.g } })) },
+  });
+  map.addSource(FUENTE_PLANO_NOMBRES, {
+    type: 'geojson',
+    data: {
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', properties: { t: 'lugar', n: plano.nombre }, geometry: { type: 'Point', coordinates: plano.centro } },
+        // El contorno de cada plaza repite su primer punto al final: no cuenta para el medio.
+        ...plano.verdes.filter((v) => v.n).map((v): Feature => ({ type: 'Feature', properties: { t: 'plaza', n: v.n }, geometry: { type: 'Point', coordinates: medio(v.g.slice(0, -1)) } })),
+      ],
+    },
+  });
+
+  const linea = { 'line-cap': 'round', 'line-join': 'round' } as const;
+  const clase = (...clases: string[]) => ['in', ['get', 'c'], ['literal', clases]] as unknown as FilterSpecification;
+  const capas: [capa: LayerSpecification, antesDe: string][] = [
+    [{ id: 'plano-casco', type: 'fill', source: FUENTE_PLANO_AREAS, filter: ['==', ['get', 't'], 'casco'], paint: {} }, 'parque'],
+    [{ id: 'plano-verde', type: 'fill', source: FUENTE_PLANO_AREAS, filter: ['==', ['get', 't'], 'verde'], paint: {} }, 'agua'],
+    [{ id: 'plano-camino', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('camino'), minzoom: 10, layout: linea, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 13, 1.4, 16, 5] } }, 'zonas-relleno'],
+    [{ id: 'plano-calle-borde', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('calle'), minzoom: 12, layout: linea, paint: { 'line-width': BORDE_CALLE } }, 'zonas-relleno'],
+    [{ id: 'plano-avenida-borde', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('avenida'), minzoom: 11, layout: linea, paint: { 'line-width': grosor(1.6, PUNTOS_AVENIDA, 1.6) } }, 'zonas-relleno'],
+    [{ id: 'plano-calle', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('calle'), minzoom: 11, layout: linea, paint: { 'line-width': GROSOR_CALLE } }, 'zonas-relleno'],
+    [{ id: 'plano-avenida', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('avenida'), minzoom: 10, layout: linea, paint: { 'line-width': grosor(1.6, PUNTOS_AVENIDA) } }, 'zonas-relleno'],
+    [{ id: 'plano-ruta-borde', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('ruta'), layout: linea, paint: { 'line-width': BORDE_RUTA } }, 'zonas-relleno'],
+    [{ id: 'plano-ruta', type: 'line', source: FUENTE_PLANO_CALLES, filter: clase('ruta'), layout: linea, paint: { 'line-width': GROSOR_RUTA } }, 'zonas-relleno'],
+    [
+      {
+        id: 'plano-nombres-calles',
+        type: 'symbol',
+        source: FUENTE_PLANO_CALLES,
+        filter: ['!=', ['get', 'n'], ''],
+        minzoom: 14,
+        layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 14, 10, 18, 14], 'text-max-angle': 30, 'symbol-spacing': 320 },
+        paint: { 'text-halo-width': 1.4 },
+      },
+      'nombres-zonas',
+    ],
+    [
+      {
+        id: 'plano-nombres-plazas',
+        type: 'symbol',
+        source: FUENTE_PLANO_NOMBRES,
+        filter: ['==', ['get', 't'], 'plaza'],
+        minzoom: 15,
+        layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-max-width': 6 },
+        paint: { 'text-halo-width': 1.4 },
+      },
+      'nombres-zonas',
+    ],
+    [
+      {
+        id: 'plano-lugar',
+        type: 'symbol',
+        source: FUENTE_PLANO_NOMBRES,
+        filter: ['==', ['get', 't'], 'lugar'],
+        maxzoom: 14.5,
+        // Si el medio del pueblo está ocupado por otro cartel (un corte programado), el nombre se corre a un costado.
+        layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Bold'], 'text-size': 17, 'text-max-width': 8, 'text-variable-anchor': ['center', 'bottom', 'top', 'left', 'right'], 'text-radial-offset': 2.4 },
+        paint: { 'text-halo-width': 1.6 },
+      },
+      'cortes-nombres',
+    ],
+  ];
+  for (const [capa, antesDe] of capas) map.addLayer(capa, map.getLayer(antesDe) ? antesDe : undefined);
+  for (const [capa, propiedad, color] of PINTURA) {
+    if (capa.startsWith('plano-') && map.getLayer(capa)) map.setPaintProperty(capa, propiedad as never, c[color] as never);
+  }
+
+  for (const capa of BASE_QUE_REEMPLAZA) if (map.getLayer(capa)) map.setLayoutProperty(capa, 'visibility', 'none');
+  // Los caseríos y barrios del mapa base no son de esta localidad: quedan solo las ciudades y pueblos vecinos.
+  if (map.getLayer('nombres-lugares')) map.setFilter('nombres-lugares', ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]]);
 }

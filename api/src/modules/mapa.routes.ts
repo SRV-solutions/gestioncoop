@@ -2,7 +2,7 @@
 // —deuda, reclamos, cortes, lecturas— por otro, para poder volver a pedirlo seguido sin traer todo.
 import { Router } from 'express';
 import { QueryTypes } from 'sequelize';
-import { areaSchema, CATEGORIAS, type Categoria, type MapaConexiones } from '../shared';
+import { areaSchema, CATEGORIAS, type Categoria, type MapaConexiones, type PlanoPropio } from '../shared';
 import { sequelize } from '../db';
 import { Cooperativa, Ruta, Usuario, Zona } from '../models';
 import { writeAudit } from '../lib/audit';
@@ -12,6 +12,19 @@ import { capasDelMapa, fichaDelMapa, lecturasDelMapa, resumirArea } from '../lib
 import { hoy } from '../lib/tarifas';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
+
+/**
+ * El plano propio de la cooperativa (sus calles y plazas), o `null` si usa las del mapa base. Lo
+ * piden todos los mapas de la app, también el del operario: por eso va aparte, sin pedir un rol.
+ */
+export const planoRouter = Router();
+planoRouter.get('/', async (_req, res) => {
+  const [fila] = await sequelize.query<{ plano: PlanoPropio | null }>(`SELECT plano_json AS plano FROM cooperativas WHERE id = :cooperativaId`, {
+    replacements: { cooperativaId: requireCooperativaId() },
+    type: QueryTypes.SELECT,
+  });
+  ok(res, fila?.plano ?? null);
+});
 
 export const mapaRouter = Router();
 mapaRouter.use(requireRole('gerencia', 'admin', 'facturacion'));

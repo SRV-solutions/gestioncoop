@@ -1,7 +1,8 @@
 // Datos iniciales. Corre en cada `npm run dev` (y en cada deploy) y solo agrega lo que falta:
-// - las dos cooperativas de la demo (Dos de Mayo, completa, y una segunda mínima para mostrar el aislamiento),
-// - los usuarios de prueba de cada una (1 por rol + 3 operarios + 2 cajeros en Dos de Mayo),
-// - el padrón de prueba de cada una, si todavía no tiene socios (2.000 hogares en Dos de Mayo),
+// - las dos cooperativas de la demo: Dos de Mayo y Arroyo del Monte, una cooperativa inventada en un
+//   pueblo inventado de unas 18.000 personas (su plano lo arma seed/pueblo-inventado.ts),
+// - los usuarios de prueba de cada una (1 por rol, más operarios y cajeros según su tamaño),
+// - el padrón de prueba de cada una, si todavía no tiene socios (2.000 hogares en Dos de Mayo, 6.600 conexiones en Arroyo del Monte),
 // - las tarifas de cada una, si todavía no tiene ninguna (las de Dos de Mayo salen de sus facturas),
 // - las lecturas de cada una, si todavía no tiene períodos (12 meses de historial y el mes actual a medio leer),
 // - las facturas de ese historial y sus pagos (con las cajas de cada día), y los productos del mostrador,
@@ -9,15 +10,17 @@
 // - la energía que entró a la red en cada mes facturado (para el balance del tablero),
 // - la comisión de SRV (0,8 % por factura) y los logos de la cooperativa,
 // - el superadmin del proveedor, si no existe.
-// Nada de lo que ya existe se pisa: lo que se edite desde la app queda como está.
+// Nada de lo que ya existe se pisa: lo que se edite desde la app queda como está. La excepción son las
+// cooperativas inventadas que declaran una `version` de sus datos de prueba: cuando cambia, se vacían
+// y se cargan de nuevo (seed/vaciar-demo.ts).
 // Todos los nombres de personas son inventados (SPEC: ningún dato de socios o empleados reales).
-import { COMISION_INICIAL, type ConfigCooperativa, type Rol, type TemaCooperativa } from './shared';
+import { QueryTypes } from 'sequelize';
+import { COMISION_INICIAL, type ConfigCooperativa, type PlanoPropio, type Rol, type TemaCooperativa } from './shared';
 import { sequelize } from './db';
 import { ComisionSrv, Cooperativa, RolUsuario, Socio, Usuario } from './models';
 import { runInCooperativa, runUnscoped } from './lib/context';
 import { sellarPendientes } from './lib/integridad';
 import { hashPassword, randomToken, verifyPassword } from './lib/security';
-import { callesInventadas } from './seed/calles-inventadas';
 import { hoy } from './lib/tarifas';
 import { cargarBalance } from './seed/cargar-balance';
 import { cargarPagos, cargarProductos, type ProductoSeed } from './seed/cargar-caja';
@@ -29,7 +32,9 @@ import { cargarReclamos } from './seed/cargar-reclamos';
 import { cargarTarifas } from './seed/cargar-tarifas';
 import callesDosDeMayo from './seed/data/dosdemayo.json';
 import { generarPadron, PLANES, type DatosCalles, type OpcionesPadron } from './seed/generar-padron';
+import { puebloArroyoDelMonte } from './seed/pueblo-inventado';
 import { TARIFAS_ARROYO_DEL_MONTE, TARIFAS_DOS_DE_MAYO, type TarifasSeed } from './seed/tarifas';
+import { vaciarDemo } from './seed/vaciar-demo';
 
 const created: string[] = [];
 
@@ -41,9 +46,16 @@ interface CooperativaSeed {
   tema: TemaCooperativa;
   config: ConfigCooperativa;
   usuarios: { nombre: string; usuario: string; roles: Rol[] }[];
+  /**
+   * Solo para cooperativas inventadas: versión de sus datos de prueba. Si la que tiene cargada es
+   * otra, se vacía (padrón, lecturas, facturas, pagos, reclamos) y se carga de nuevo con lo de acá.
+   */
+  version?: number;
   /** Padrón de prueba: se genera una sola vez, cuando la cooperativa todavía no tiene socios. */
   padron: {
     calles: DatosCalles;
+    /** Calles y plazas que dibuja el mapa, si la localidad no existe en el mapa base. */
+    plano?: PlanoPropio;
     opciones: OpcionesPadron;
     planes: { servicio: 'internet' | 'tv'; nombre: string; precio: string }[];
     sinUbicacion?: boolean;
@@ -54,11 +66,15 @@ interface CooperativaSeed {
   avanceLecturas: number[];
   /** Lo que se vende en el mostrador además de cobrar facturas. */
   productos: ProductoSeed[];
+  /** Ventas de gas envasado por día de atención, en promedio, para el historial de la caja. */
+  ventasPorDia?: number;
   /** Reclamos de prueba (SPEC sección 9: 60 en Dos de Mayo, la cuarta parte abiertos). */
   reclamos: number;
   /** Logos (archivos de `src/seed/data/marcas`). */
   marcas?: MarcasSeed;
 }
+
+const ARROYO_DEL_MONTE = puebloArroyoDelMonte();
 
 const COOPERATIVAS: CooperativaSeed[] = [
   {
@@ -129,8 +145,11 @@ const COOPERATIVAS: CooperativaSeed[] = [
     reclamos: 60,
   },
   {
-    // Cooperativa inventada: existe solo para mostrar que cada cooperativa ve su marca y sus datos.
+    // Cooperativa inventada, en un pueblo inventado: es la que se muestra en la demo pública. Unas
+    // 18.000 personas: a 2,99 por hogar (Misiones, Censo 2022) son unas 6.000 casas de familia, más
+    // los comercios y las instituciones. Todas tienen luz y agua; algunas, internet y sepelio.
     subdominio: 'arroyodelmonte',
+    version: 2,
     nombre: 'Cooperativa de Servicios Públicos Arroyo del Monte Ltda.',
     nombreCorto: 'Cooperativa Arroyo del Monte',
     cuit: '30000000007',
@@ -146,30 +165,58 @@ const COOPERATIVAS: CooperativaSeed[] = [
       codigoPostal: '3300',
       condicionIva: 'Responsable Inscripto',
       telefonos: ['3700-000000'],
-      guardias: [{ servicio: 'energia', telefono: '3700-000001' }],
-      servicios: ['energia', 'agua'],
+      guardias: [
+        { servicio: 'energia', telefono: '3700-000001' },
+        { servicio: 'agua', telefono: '3700-000002' },
+      ],
+      servicios: ['energia', 'agua', 'internet', 'sepelio', 'gas'],
       puntoVenta: 1,
       energia: { mayorista: 'EMSA', generacion: null },
     },
     usuarios: [
       { nombre: 'Hugo Ayala', usuario: 'socio', roles: ['socio'] },
       { nombre: 'Pablo Villalba', usuario: 'operario', roles: ['operario'] },
+      { nombre: 'Marcos Brítez', usuario: 'operario2', roles: ['operario'] },
+      { nombre: 'Daniel Ojeda', usuario: 'operario3', roles: ['operario'] },
+      { nombre: 'Sergio Lezcano', usuario: 'operario4', roles: ['operario'] },
+      { nombre: 'Walter Kruk', usuario: 'operario5', roles: ['operario'] },
+      { nombre: 'Nelson Ríos', usuario: 'operario6', roles: ['operario'] },
       { nombre: 'Rosa Medina', usuario: 'caja', roles: ['cajero'] },
+      { nombre: 'Gladys Núñez', usuario: 'caja2', roles: ['cajero'] },
+      { nombre: 'Lorena Schmidt', usuario: 'caja3', roles: ['cajero'] },
       { nombre: 'Elena Franco', usuario: 'facturacion', roles: ['facturacion'] },
       { nombre: 'Julio Acosta', usuario: 'gerencia', roles: ['gerencia'] },
       { nombre: 'Mirta Cabral', usuario: 'admin', roles: ['admin'] },
     ],
     padron: {
-      calles: callesInventadas(),
-      opciones: { hogares: 40, semilla: 7, proporcionUrbana: 0.75, socioDemo: { nombre: 'Ayala, Hugo', email: 'socio@arroyodelmonte.example' } },
-      planes: [],
-      // Muestra el caso de una cooperativa que tiene direcciones pero no el padrón georreferenciado.
-      sinUbicacion: true,
+      calles: ARROYO_DEL_MONTE.datos,
+      plano: ARROYO_DEL_MONTE.plano,
+      opciones: {
+        hogares: 6600,
+        semilla: 7,
+        proporcionUrbana: 0.9,
+        socioDemo: { nombre: 'Ayala, Hugo', email: 'socio@arroyodelmonte.example' },
+        servicios: { agua: 1, aguaEnRural: true, internet: 0.4, tv: false },
+      },
+      // Precios inventados.
+      planes: [
+        { servicio: 'internet', nombre: PLANES.internet50, precio: '24900.00' },
+        { servicio: 'internet', nombre: PLANES.internet100, precio: '31500.00' },
+      ],
     },
     tarifas: TARIFAS_ARROYO_DEL_MONTE,
-    avanceLecturas: [1, 0.4],
-    productos: [],
-    reclamos: 8,
+    // Una ruta por barrio o paraje (22). La 1, del operario de la demo, queda empezada; en total va cerca del 85 %.
+    avanceLecturas: [0.3, 1, 1, 1, 1, 1, 0.8, 1, 1, 1, 1, 0.55, 1, 1, 1, 1, 0.9, 1, 1, 0.6, 1, 0],
+    // Gas envasado en el mostrador. Precios inventados.
+    productos: [
+      { nombre: 'Garrafa de 10 kg', precio: '17900.00', stock: 120 },
+      { nombre: 'Garrafa de 15 kg', precio: '26500.00', stock: 40 },
+      { nombre: 'Cilindro de 45 kg', precio: '79000.00', stock: 25 },
+      { nombre: 'Reconexión del servicio', precio: '11500.00', stock: null },
+    ],
+    // Cerca de una carga por mes cada diez conexiones, como informan las cooperativas que venden gas.
+    ventasPorDia: 26,
+    reclamos: 180,
   },
 ];
 
@@ -185,6 +232,13 @@ async function createUser(data: { cooperativaId: number | null; email: string; n
   return user;
 }
 
+/**
+ * Después de cargar miles de filas de golpe, la base todavía cree que las tablas están vacías y
+ * elige mal cómo resolver las consultas del paso siguiente (con el padrón de Arroyo del Monte, sellar
+ * los recibos pasaba de segundos a diez minutos). Se le pide que las vuelva a medir: son unos segundos.
+ */
+const actualizarEstadisticas = () => sequelize.query('ANALYZE');
+
 async function main() {
   await sequelize.authenticate();
   // Sin DEMO_PASSWORD, los usuarios de prueba quedan con una clave que nadie conoce:
@@ -192,7 +246,7 @@ async function main() {
   const claveElegida = process.env.DEMO_PASSWORD?.trim() || null;
   const demoPassword = claveElegida ?? randomToken();
 
-  for (const seed of COOPERATIVAS) {
+  const cargar = async (seed: CooperativaSeed) => {
     const [coop, isNew] = await Cooperativa.findOrCreate({
       where: { subdominio: seed.subdominio },
       defaults: {
@@ -205,6 +259,20 @@ async function main() {
       },
     });
     if (isNew) created.push(`cooperativa ${seed.nombreCorto}`);
+
+    // Datos de prueba con otra forma: se vacía lo que había y más abajo se carga todo de nuevo.
+    const [fila] = await sequelize.query<{ version: number | null }>(`SELECT demo_version AS version FROM cooperativas WHERE id = :id`, { replacements: { id: coop.id }, type: QueryTypes.SELECT });
+    const recargar = seed.version !== undefined && fila?.version !== seed.version;
+    if (recargar) {
+      await sequelize.transaction((transaction) => vaciarDemo(coop.id, transaction));
+      // Lo que cambió de la cooperativa (los servicios que presta, sus guardias); los parámetros de facturación quedan.
+      await coop.update({ configJson: { ...coop.configJson, ...seed.config } });
+      await sequelize.query(`UPDATE cooperativas SET plano_json = CAST(:plano AS jsonb) WHERE id = :id`, {
+        replacements: { id: coop.id, plano: seed.padron.plano ? JSON.stringify(seed.padron.plano) : null },
+        type: QueryTypes.RAW,
+      });
+      if (!isNew) created.push(`datos de prueba de ${seed.nombreCorto} vaciados para cargar la versión ${seed.version}`);
+    }
     // Dato que se sumó después: se agrega a las cooperativas que ya existían, sin tocar lo demás.
     if (coop.configJson.energia === undefined && seed.config.energia) {
       await coop.update({ configJson: { ...coop.configJson, energia: seed.config.energia } });
@@ -244,6 +312,7 @@ async function main() {
         emailSocioDemo: seed.padron.opciones.socioDemo?.email,
       });
       created.push(`padrón de ${seed.nombreCorto} (${r.socios} socios, ${r.conexiones} conexiones)`);
+      await actualizarEstadisticas();
     }
 
     const tarifas = await cargarTarifas(coop.id, seed.tarifas);
@@ -251,15 +320,19 @@ async function main() {
 
     const lecturas = await cargarLecturas(coop.id, { hoy: hoy(), semilla: seed.padron.opciones.semilla, avance: seed.avanceLecturas });
     if (lecturas) created.push(`lecturas de ${seed.nombreCorto} (${lecturas.periodos} períodos, ${lecturas.lecturas} lecturas)`);
+    if (lecturas) await actualizarEstadisticas();
 
     const facturas = await cargarFacturas(coop.id, { semilla: seed.padron.opciones.semilla });
     if (facturas) created.push(`facturas de ${seed.nombreCorto} (${facturas.meses} meses, ${facturas.facturas} facturas, ${facturas.impagas} impagas)`);
+    if (facturas) await actualizarEstadisticas();
 
     const productos = await cargarProductos(coop.id, seed.productos);
     if (productos) created.push(`productos de ${seed.nombreCorto} (${productos})`);
 
-    const pagos = await cargarPagos(coop.id, { semilla: seed.padron.opciones.semilla });
-    if (pagos) created.push(`pagos de ${seed.nombreCorto} (${pagos.pagos} pagos en ${pagos.cajas} cajas)`);
+    const pagos = await cargarPagos(coop.id, { semilla: seed.padron.opciones.semilla, ventasPorDia: seed.ventasPorDia });
+    if (pagos) created.push(`pagos de ${seed.nombreCorto} (${pagos.pagos} pagos en ${pagos.cajas} cajas${pagos.ventas ? `, ${pagos.ventas} ventas de mostrador` : ''})`);
+
+    if (pagos) await actualizarEstadisticas();
 
     const reclamos = await cargarReclamos(coop.id, { semilla: seed.padron.opciones.semilla, hoy: hoy(), cantidad: seed.reclamos });
     if (reclamos) created.push(`reclamos de ${seed.nombreCorto} (${reclamos.reclamos} reclamos, ${reclamos.cortes} cortes programados)`);
@@ -273,6 +346,23 @@ async function main() {
     if (sellado.comprobantes + sellado.pagos + sellado.auditoria > 0) {
       created.push(`huellas de integridad de ${seed.nombreCorto} (${sellado.comprobantes} comprobantes, ${sellado.pagos} recibos, ${sellado.auditoria} registros)`);
     }
+
+    // Recién ahora, con todo cargado: si algo falló antes, el próximo arranque vacía y empieza de nuevo.
+    if (recargar) await sequelize.query(`UPDATE cooperativas SET demo_version = :version WHERE id = :id`, { replacements: { id: coop.id, version: seed.version }, type: QueryTypes.RAW });
+  };
+
+  for (const seed of COOPERATIVAS) {
+    const inicio = Date.now();
+    try {
+      await cargar(seed);
+    } catch (err) {
+      // Una cooperativa de verdad a medio cargar no se puede dejar pasar. Una demo que no se pudo
+      // recargar, sí: la app arranca igual y la recarga queda para el próximo arranque.
+      if (seed.version === undefined) throw err;
+      console.error(`✗ Seed: no se pudieron recargar los datos de prueba de ${seed.nombreCorto}. Se reintenta en el próximo arranque.`, err);
+    }
+    const segundos = Math.round((Date.now() - inicio) / 1000);
+    if (segundos >= 5) console.log(`· Seed: ${seed.nombreCorto} llevó ${segundos} s`);
   }
 
   // El historial se arma mes por mes (borrador → emitida → paga): cada paso deja una versión vieja

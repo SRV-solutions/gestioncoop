@@ -8,7 +8,8 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { CornerUpRight, LocateFixed, MapPinOff } from 'lucide-react';
 import { formatDistancia, largoDelRecorrido, metrosEntre, type CasaRuta, type Lugar } from '@shared';
 import { Empty } from '../../components/ui';
-import { crearEstilo } from '../mapa/estilo';
+import { aplicarPlano, crearEstilo } from '../mapa/estilo';
+import { usePlano } from '../mapa/plano';
 import { faseDelDia, posicionDelSol } from '../mapa/sol';
 import { casaConNovedad, casaHecha, useGps } from './ruta';
 
@@ -192,6 +193,13 @@ export function RutaMapa({ casas, pasos, proximaId, alElegir }: Props) {
       nuevo.remove();
     };
   }, [hayUbicadas]);
+
+  // Si la cooperativa tiene plano propio, sus calles reemplazan a las del mapa base (sin señal no llega: queda como está).
+  const plano = usePlano().data ?? null;
+  useEffect(() => {
+    if (!listo || !mapa.current || !plano) return;
+    aplicarPlano(mapa.current, plano, faseDelDia(posicionDelSol(new Date(), plano.centro[1], plano.centro[0]).altitud));
+  }, [listo, plano]);
 
   const proxima = ubicadas(casas).find((c) => c.conexionId === proximaId) ?? null;
 

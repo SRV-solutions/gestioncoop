@@ -76,7 +76,7 @@ Con ellos aparece también el selector entre las dos cooperativas; sin ellos, la
 | Cooperativa | Usuarios de prueba |
 |---|---|
 | AyE Dos de Mayo | `socio`, `operario`, `operario2`, `operario3`, `caja`, `caja2`, `facturacion`, `gerencia`, `admin` — todos `@dosdemayo.example` |
-| Arroyo del Monte (inventada, para mostrar el aislamiento) | `socio`, `operario`, `caja`, `facturacion`, `gerencia`, `admin` — todos `@arroyodelmonte.example` |
+| Arroyo del Monte (inventada: es la de la demo pública) | `socio`, `operario` a `operario6`, `caja`, `caja2`, `caja3`, `facturacion`, `gerencia`, `admin` — todos `@arroyodelmonte.example` |
 
 
 **Socios:** no tienen usuario ni contraseña. Entran en «Soy socio» con tres datos de su factura, igual que en la
@@ -108,7 +108,17 @@ No pertenece a ninguna cooperativa: entra a su panel, elige una y la ve como sop
 - **Dos de Mayo:** 2.000 conexiones y 1.864 socios, con las proporciones del SPEC (energía 100 %, agua ~60 %, internet
   ~700, TV ~450, sepelio ~900 titulares; 85 % residencial, 60 % de ellos con subsidio). 6 zonas urbanas y 4 rurales con
   nombres de barrios y parajes reales, y una ruta de lectura por zona con orden de recorrido.
-- **Arroyo del Monte:** 40 conexiones con dirección pero sin coordenadas (el caso de una cooperativa sin padrón georreferenciado).
+- **Arroyo del Monte:** una cooperativa inventada en un pueblo inventado de unas 18.000 personas: 6.600 conexiones
+  (unas 6.000 casas de familia, a 2,99 personas por hogar, más comercios e instituciones), todas con energía y agua,
+  cerca del 40 % del casco urbano con internet y la mitad de las familias con sepelio; garrafas en el mostrador.
+  16 barrios y 6 parajes, cada uno con su ruta de lectura. Como el pueblo no existe, sus calles y plazas las arma
+  `api/src/seed/pueblo-inventado.ts` y se guardan como **plano propio** de la cooperativa (`cooperativas.plano_json`):
+  el mapa dibuja ese plano en lugar de las calles del mapa base.
+
+Las cooperativas inventadas declaran en el seed una `version` de sus datos de prueba. Si se cambia, el próximo
+arranque **vacía** esa cooperativa (padrón, lecturas, facturas, pagos, reclamos; quedan sus usuarios y tarifas) y la
+carga de nuevo. Con el tamaño de Arroyo del Monte esa recarga lleva varios minutos, durante los cuales la API no
+atiende. Si falla, la API arranca igual y se reintenta en el próximo arranque.
 
 El generador (`api/src/seed/generar-padron.ts`) es determinístico: misma semilla, mismo padrón. Para volver a
 generarlo desde cero: `npm run db:reset`.

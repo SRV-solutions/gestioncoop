@@ -18,7 +18,7 @@ import { imagenCooperativaPublica, miCooperativaRouter } from './modules/mi-coop
 import { facturacionRouter } from './modules/facturacion.routes';
 import { integridadRouter } from './modules/integridad.routes';
 import { lecturasRouter } from './modules/lecturas.routes';
-import { mapaRouter } from './modules/mapa.routes';
+import { mapaRouter, planoRouter } from './modules/mapa.routes';
 import { padronRouter } from './modules/padron.routes';
 import { notificacionesPagoRouter, publicoRouter } from './modules/publico.routes';
 import { cortesRouter, reclamosRouter } from './modules/reclamos.routes';
@@ -63,6 +63,7 @@ export function createApp() {
   api.use('/mi-cooperativa', miCooperativaRouter);
   api.use('/padron', padronRouter);
   api.use('/mapa', mapaRouter);
+  api.use('/plano', planoRouter);
   api.use('/tarifas', tarifasRouter);
   api.use('/lecturas', lecturasRouter);
   api.use('/facturacion', facturacionRouter);
