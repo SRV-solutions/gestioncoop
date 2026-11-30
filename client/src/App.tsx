@@ -42,6 +42,7 @@ const TableroPage = lazy(() => import('./features/tablero/TableroPage').then((m)
 const InformesPage = lazy(() => import('./features/informes/InformesPage').then((m) => ({ default: m.InformesPage })));
 const FacturacionPage = lazy(() => import('./features/facturacion/FacturacionPage').then((m) => ({ default: m.FacturacionPage })));
 const CajaPage = lazy(() => import('./features/caja/CajaPage').then((m) => ({ default: m.CajaPage })));
+const BancoOrtopedicoPage = lazy(() => import('./features/banco-ortopedico/BancoOrtopedicoPage').then((m) => ({ default: m.BancoOrtopedicoPage })));
 const UsersPage = lazy(() => import('./features/admin/UsersPage').then((m) => ({ default: m.UsersPage })));
 const PadronPage = lazy(() => import('./features/padron/PadronPage').then((m) => ({ default: m.PadronPage })));
 const TarifasPage = lazy(() => import('./features/tarifas/TarifasPage').then((m) => ({ default: m.TarifasPage })));
@@ -186,6 +187,7 @@ export function App() {
         <Route path="/lecturas" element={area(['admin', 'gerencia', 'facturacion'], <LecturasPage />)} />
         <Route path="/facturacion" element={area(['facturacion', 'admin', 'gerencia'], <FacturacionPage />)} />
         <Route path="/caja" element={area(['cajero', 'admin', 'gerencia'], <CajaPage />)} />
+        <Route path="/banco-ortopedico" element={area(['cajero', 'facturacion', 'admin', 'gerencia'], <BancoOrtopedicoPage />)} />
         <Route path="/reclamos" element={area(['admin', 'gerencia'], <ReclamosPage />)} />
         <Route path="/admin" element={<Navigate to="/admin/usuarios" replace />} />
         <Route path="/admin/usuarios" element={area(['admin'], <UsersPage />)} />

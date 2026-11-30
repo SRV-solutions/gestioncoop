@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatComprobante, formatCuit, formatDate, formatDateTime, formatDni, formatMoney, formatNumber, formatPeriodo, initials, sortRoles } from '../src/shared';
+import { formatComprobante, formatCuit, formatDate, formatDateTime, formatDni, formatMoney, formatNumber, formatPeriodo, initials, normalizarNumero, sortRoles } from '../src/shared';
 
 describe('formato es-AR', () => {
   it('dinero con punto de miles y coma decimal', () => {
@@ -32,5 +32,21 @@ describe('formato es-AR', () => {
     expect(initials('Ana María Pérez')).toBe('AP');
     expect(initials('Gerencia')).toBe('G');
     expect(sortRoles(['socio', 'admin', 'cajero'])).toEqual(['admin', 'cajero', 'socio']);
+  });
+});
+
+describe('un número como lo escribe una persona', () => {
+  it('la coma es el decimal y el punto separa miles', () => {
+    expect(normalizarNumero('100.000,50')).toBe('100000.50');
+    expect(normalizarNumero('92,5')).toBe('92.5');
+    expect(normalizarNumero(' 1.234.567 ')).toBe('1234567');
+  });
+
+  it('sin coma, un punto seguido de tres cifras separa miles; si no, es el decimal', () => {
+    expect(normalizarNumero('450.000')).toBe('450000');
+    expect(normalizarNumero('4.500')).toBe('4500');
+    expect(normalizarNumero('100.5')).toBe('100.5');
+    expect(normalizarNumero('2606.1688')).toBe('2606.1688');
+    expect(normalizarNumero('4500')).toBe('4500');
   });
 });

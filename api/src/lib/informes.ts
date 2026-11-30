@@ -8,11 +8,13 @@ import {
   ANOMALIA_ETIQUETA,
   CATEGORIA_ETIQUETA,
   CONDICION_IVA_ETIQUETA,
+  CUENTA_DE_CUOTA,
   ESTADO_COMPROBANTE_ETIQUETA,
   ESTADO_SERVICIO_ETIQUETA,
   INFORMES_DEF,
   MEDIOS_PAGO,
   MEDIO_PAGO_ETIQUETA,
+  formatPorcentaje,
   nombreDeMes,
   NOVEDAD_ETIQUETA,
   referenciaComprobante,
@@ -249,6 +251,99 @@ async function libroDeVentas(s: Seleccion): Promise<Tabla> {
   };
 }
 
+/* ───────────────────────── Asientos del mes ───────────────────────── */
+
+type Asiento = Map<string, { debe: Decimal; haber: Decimal }>;
+function anotar(asiento: Asiento, cuenta: string, lado: 'debe' | 'haber', importe: Decimal.Value): void {
+  const fila = asiento.get(cuenta) ?? { debe: new Decimal(0), haber: new Decimal(0) };
+  fila[lado] = fila[lado].plus(importe);
+  asiento.set(cuenta, fila);
+}
+
+/**
+ * Lo facturado y lo cobrado en el mes, resumido por cuenta: un asiento de ventas, uno de notas de
+ * crédito y uno de cobranzas, cada uno con su debe igual a su haber. Las cuentas llevan nombres
+ * genéricos: el contador las asocia a su plan de cuentas.
+ */
+async function asientosDelMes(s: Seleccion): Promise<Tabla> {
+  const cooperativaId = requireCooperativaId();
+  const rango = mesCompleto(s.periodo.anio, s.periodo.mes);
+  const [renglones, totales, conceptos, medios, aplicado, mostrador] = await Promise.all([
+    consulta<{ tipo: TipoComprobante; grupo: string; codigo: string; servicio: ServicioConexion; porcentaje: string | null; importe: string }>(
+      `SELECT c.tipo, x.grupo, x.codigo, x.servicio, x.porcentaje::text AS porcentaje, sum(x.importe) AS importe
+       FROM comprobantes c JOIN comprobante_renglones x ON x.comprobante_id = c.id
+       WHERE c.cooperativa_id = :cooperativaId AND c.tipo IN ('factura', 'nota_debito', 'nota_credito') AND c.estado <> 'borrador'
+         AND c.emitido_el BETWEEN CAST(:desde AS date) AND CAST(:hasta AS date)
+       GROUP BY 1, 2, 3, 4, 5`,
+      { cooperativaId, ...rango },
+    ),
+    consulta<{ tipo: TipoComprobante; total: string }>(
+      `SELECT tipo, sum(total) AS total FROM comprobantes
+       WHERE cooperativa_id = :cooperativaId AND tipo IN ('factura', 'nota_debito', 'nota_credito') AND estado <> 'borrador'
+         AND emitido_el BETWEEN CAST(:desde AS date) AND CAST(:hasta AS date)
+       GROUP BY 1`,
+      { cooperativaId, ...rango },
+    ),
+    consulta<{ codigo: string; nombre: string }>(`SELECT DISTINCT ON (codigo) codigo, nombre FROM conceptos WHERE cooperativa_id = :cooperativaId ORDER BY codigo, vigente_desde DESC`, {
+      cooperativaId,
+    }),
+    consulta<{ medio: MedioPago; importe: string }>(
+      `SELECT p.medio, sum(p.importe) AS importe FROM pagos p
+       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')} GROUP BY 1 ORDER BY 1`,
+      { cooperativaId, ...rango },
+    ),
+    consulta<{ importe: string | null }>(
+      `SELECT sum(a.importe) AS importe FROM pago_aplicaciones a JOIN pagos p ON p.id = a.pago_id
+       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')}`,
+      { cooperativaId, ...rango },
+    ),
+    consulta<{ descripcion: string; importe: string }>(
+      `SELECT i.descripcion, sum(i.importe) AS importe FROM pago_items i JOIN pagos p ON p.id = i.pago_id
+       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')} GROUP BY 1 ORDER BY 1`,
+      { cooperativaId, ...rango },
+    ),
+  ]);
+
+  const nombreDeConcepto = new Map(conceptos.map((c) => [c.codigo, c.nombre]));
+  /** A qué cuenta va un renglón: el IVA por alícuota, los intereses, cada concepto de la tarifa por su nombre y el resto a la venta del servicio. */
+  const cuentaDe = (r: (typeof renglones)[number]) => {
+    if (r.codigo.startsWith('IVA')) return `IVA débito fiscal ${formatPorcentaje(r.porcentaje ?? '0')}`;
+    if (r.grupo === 'recargo') return 'Intereses por mora';
+    if (CUENTA_DE_CUOTA[r.codigo]) return CUENTA_DE_CUOTA[r.codigo]!;
+    return nombreDeConcepto.get(r.codigo) ?? `Ventas · ${SERVICIO_ETIQUETA[r.servicio]}`;
+  };
+
+  const ventas: Asiento = new Map();
+  const notas: Asiento = new Map();
+  const DEUDORES = 'Deudores por servicios';
+  for (const t of totales) {
+    if (t.tipo === 'nota_credito') anotar(notas, DEUDORES, 'haber', t.total);
+    else anotar(ventas, DEUDORES, 'debe', t.total);
+  }
+  for (const r of renglones) {
+    // Una nota de crédito da vuelta la venta que anula.
+    if (r.tipo === 'nota_credito') anotar(notas, cuentaDe(r), 'debe', r.importe);
+    else anotar(ventas, cuentaDe(r), 'haber', r.importe);
+  }
+
+  const cobranzas: Asiento = new Map();
+  for (const m of medios) anotar(cobranzas, `Caja y bancos · ${MEDIO_PAGO_ETIQUETA[m.medio]}`, 'debe', m.importe);
+  if (aplicado[0]?.importe) anotar(cobranzas, DEUDORES, 'haber', aplicado[0].importe);
+  for (const v of mostrador) anotar(cobranzas, `Ventas de mostrador · ${v.descripcion}`, 'haber', v.importe);
+
+  /** Primero el debe y después el haber, como se escribe un asiento. */
+  const filasDe = (nombre: string, asiento: Asiento): Fila[] =>
+    [...asiento.entries()]
+      .sort(([a, x], [b, y]) => Number(x.debe.isZero()) - Number(y.debe.isZero()) || a.localeCompare(b, 'es'))
+      .map(([cuenta, { debe, haber }]) => [nombre, cuenta, debe.isZero() ? null : debe.toFixed(2), haber.isZero() ? null : haber.toFixed(2)]);
+
+  return {
+    columnas: [col('asiento', 'Asiento', 'texto', 18), col('cuenta', 'Cuenta', 'texto', 34), col('debe', 'Debe', 'dinero', 14, true), col('haber', 'Haber', 'dinero', 14, true)],
+    filas: [...filasDe('Ventas del mes', ventas), ...filasDe('Notas de crédito del mes', notas), ...filasDe('Cobranzas del mes', cobranzas)],
+    nota: 'Ventas y notas de crédito por fecha de emisión; cobranzas por fecha de cobro. Las ventas de mostrador van con el IVA incluido. Las cuentas son genéricas: el contador las asocia a su plan de cuentas.',
+  };
+}
+
 /* ───────────────────────── Recaudación diaria ───────────────────────── */
 
 async function recaudacionDiaria(s: Seleccion): Promise<Tabla> {
@@ -450,6 +545,7 @@ const ARMAR: Record<ClaveInforme, (s: Seleccion) => Promise<Tabla>> = {
   deuda: deudaPorSocio,
   cortes: cortesSugeridos,
   'libro-ventas': libroDeVentas,
+  asientos: asientosDelMes,
   recaudacion: recaudacionDiaria,
   lecturas: lecturasDelMes,
   'consumos-zona': consumosPorZona,

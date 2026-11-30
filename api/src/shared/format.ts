@@ -90,3 +90,15 @@ export function initials(name: string): string {
   const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
   return (first + last).toUpperCase();
 }
+
+/**
+ * Un número como lo escribe una persona, en formato de máquina: «100.000,50» → «100000.50». La coma
+ * es el decimal y el punto separa miles; sin coma, un punto seguido de tres cifras separa miles
+ * («450.000» son 450 mil) y, si no, es el decimal («100.5»). No valida: eso lo hace quien la usa.
+ */
+export function normalizarNumero(texto: string): string {
+  const t = texto.trim();
+  if (t.includes(',')) return t.replace(/\./g, '').replace(',', '.');
+  if (/^\d{1,3}(\.\d{3})+$/.test(t)) return t.replace(/\./g, '');
+  return t;
+}

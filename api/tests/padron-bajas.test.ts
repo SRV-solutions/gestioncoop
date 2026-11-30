@@ -62,6 +62,9 @@ const medidoresSinLeer = () =>
        SELECT 1 FROM lecturas l JOIN periodos p ON p.id = l.periodo_id WHERE l.medidor_id = m.id AND p.anio = :anio AND p.mes = :mes)
      ORDER BY m.id`,
   );
+/** El servicio de una conexión. */
+const servicioDe = async (conexion: number, servicio: string) =>
+  (await sql<{ id: number }>(`SELECT id FROM servicios_conexion WHERE conexion_id = :c AND servicio = :s`, { c: conexion, s: servicio }))[0]?.id;
 /** La pre-factura de este mes de un servicio. */
 async function prefacturaDe(servicioId: number): Promise<ComprobanteDetalle> {
   const [fila] = await sql<{ id: number }>(`SELECT id FROM comprobantes WHERE cooperativa_id = :a AND servicio_conexion_id = :s AND anio = :anio AND mes = :mes`, { s: servicioId });
@@ -281,6 +284,47 @@ describe('adherentes de sepelio', () => {
   });
 });
 
+describe('planes en cuotas', () => {
+  it('se carga una venta en cuotas en la factura de un servicio, y se ve en la ficha', async () => {
+    const res = await oficina.post(`${api}/conexiones/${conSepelio.conexion_id}/cuotas`).send({
+      servicioId: (await servicioDe(conSepelio.conexion_id, 'energia'))!,
+      tipo: 'venta',
+      descripcion: 'Heladera Gafa',
+      importeTotal: '100000',
+      cuotas: 3,
+      primerMes: HOY.slice(0, 7),
+    });
+    expect(res.status).toBe(201);
+    const energia = (res.body.data as ConexionFicha).servicios.find((s) => s.servicio === 'energia')!;
+    expect(energia.cuotas).toEqual([
+      expect.objectContaining({ tipo: 'venta', descripcion: 'Heladera Gafa', importeTotal: '100000.00', cuotas: 3, primerMes: HOY.slice(0, 7), cuotaDelMes: { numero: 1, importe: '33333.33' } }),
+    ]);
+    expect((await ultimaAuditoria('crear_plan_cuotas'))!.despuesJson).toMatchObject({ descripcion: 'Heladera Gafa', cuotas: 3, importeTotal: '100000.00' });
+  });
+
+  it('no arranca en un mes ya facturado, ni en un servicio de otra conexión', async () => {
+    const plan = { tipo: 'capital', descripcion: 'Aporte de capital', importeTotal: '12000', cuotas: 12 };
+    const servicioId = (await servicioDe(conSepelio.conexion_id, 'energia'))!;
+    const [anterior] = await sql<{ m: string }>(`SELECT to_char(max(emitido_el) - interval '1 month', 'YYYY-MM') AS m FROM comprobantes WHERE cooperativa_id = :a AND estado <> 'borrador'`);
+    expect(await camposConError(oficina.post(`${api}/conexiones/${conSepelio.conexion_id}/cuotas`).send({ ...plan, servicioId, primerMes: anterior!.m }))).toEqual(['primerMes']);
+    const ajeno = (await servicioDe(cambio.conexion_id, 'energia'))!;
+    expect(await camposConError(oficina.post(`${api}/conexiones/${conSepelio.conexion_id}/cuotas`).send({ ...plan, servicioId: ajeno, primerMes: HOY.slice(0, 7) }))).toEqual(['servicioId']);
+  });
+
+  it('se cancela: deja de cobrar las cuotas que no se facturaron', async () => {
+    const servicioId = (await servicioDe(conSepelio.conexion_id, 'energia'))!;
+    const creado: ConexionFicha = (
+      await oficina.post(`${api}/conexiones/${conSepelio.conexion_id}/cuotas`).send({ servicioId, tipo: 'otro', descripcion: 'Conexión de cloacas', importeTotal: '5000', cuotas: 2, primerMes: HOY.slice(0, 7) })
+    ).body.data;
+    const plan = creado.servicios.find((s) => s.id === servicioId)!.cuotas.find((c) => c.descripcion === 'Conexión de cloacas')!;
+    const res = await oficina.post(`${api}/cuotas/${plan.id}/cancelar`).send({ motivo: 'Lo pagó de contado' });
+    expect(res.status).toBe(200);
+    const cancelado = (res.body.data as ConexionFicha).servicios.find((s) => s.id === servicioId)!.cuotas.find((c) => c.id === plan.id)!;
+    expect(cancelado).toMatchObject({ canceladoEl: HOY, cuotaDelMes: null });
+    expect((await oficina.post(`${api}/cuotas/${plan.id}/cancelar`).send({ motivo: 'Otra vez' })).status).toBe(409);
+  });
+});
+
 describe('servicios sociales', () => {
   it('con su cuadro cargado, se suma la ambulancia a una conexión', async () => {
     const cuadro = await admin.post('/api/v1/tarifas/cuadros').send({
@@ -328,6 +372,18 @@ describe('la factura del mes', () => {
     );
     const adherentes = renglones.filter((r) => r.codigo === 'SEPELIO_ADHERENTES').reduce((n, r) => n + Number(r.cantidad), 0);
     expect(adherentes).toBe(conSepelio.n + 1 - 1);
+  });
+
+  it('la cuota del mes va en la factura del servicio, aparte del consumo', async () => {
+    const [fila] = await sql<{ id: number }>(
+      `SELECT id FROM comprobantes WHERE cooperativa_id = :a AND conexion_id = :c AND anio = :anio AND mes = :mes AND servicio = 'energia'`,
+      { c: conSepelio.conexion_id },
+    );
+    const f: ComprobanteDetalle = (await oficina.get(`/api/v1/facturacion/comprobantes/${fila!.id}`)).body.data;
+    expect(f.error).toBeNull();
+    const cuotas = f.calculo!.renglones.filter((r) => r.codigo.startsWith('CUOTA_'));
+    // La cancelada no cobra nada: solo queda la heladera.
+    expect(cuotas).toEqual([expect.objectContaining({ codigo: 'CUOTA_VENTA', grupo: 'adicional', descripcion: 'Heladera Gafa · cuota 1 de 3', importe: '33333.33' })]);
   });
 
   it('la ambulancia sale en su propia factura: cuota del titular y de cada adherente del grupo familiar', async () => {

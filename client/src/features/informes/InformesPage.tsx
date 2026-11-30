@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, FileSpreadsheet, FileText, FileType, Inbox, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileDown, FileSpreadsheet, FileText, FileType, Inbox, Landmark, type LucideIcon } from 'lucide-react';
 import {
   formatDate,
   formatDateTime,
@@ -18,6 +18,7 @@ import {
   type FormatoInforme,
   type InformeDatos,
   type InformeDef,
+  type ResumenLibroIva,
 } from '@shared';
 import { api, descargar, errorMessage, qs } from '../../lib/api';
 import { cn } from '../../lib/cn';
@@ -202,6 +203,8 @@ function Informe({ def, catalogo }: { def: InformeDef; catalogo: CatalogoInforme
         </div>
       )}
 
+      {def.clave === 'libro-ventas' && d?.periodo && <LibroIvaDigital anio={d.periodo.anio} mes={d.periodo.mes} />}
+
       <Card className="overflow-hidden">
         {consulta.isPending ? (
           <Skeleton className="m-5 h-80 rounded-xl" />
@@ -216,6 +219,62 @@ function Informe({ def, catalogo }: { def: InformeDef; catalogo: CatalogoInforme
         )}
       </Card>
     </>
+  );
+}
+
+/** Los dos archivos del Libro IVA Digital de ARCA (ventas) del mes, para importarlos en el sitio de ARCA. */
+function LibroIvaDigital({ anio, mes }: { anio: number; mes: number }) {
+  const resumen = useQuery({
+    queryKey: ['libro-iva', anio, mes],
+    queryFn: () => api.get<ResumenLibroIva>(`/informes/libro-iva-digital${qs({ anio, mes })}`),
+  });
+  const [bajando, setBajando] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const bajar = async (archivo: 'comprobantes' | 'alicuotas') => {
+    setBajando(archivo);
+    setError(null);
+    try {
+      await descargar(`/informes/libro-iva-digital/${archivo}${qs({ anio, mes })}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBajando(null);
+    }
+  };
+  const r = resumen.data;
+
+  return (
+    <Card className="mb-4 space-y-3 px-5 py-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-marca-tenue text-marca-texto">
+          <Landmark className="size-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-tinta">Libro IVA Digital de ARCA · {nombreDeMes(anio, mes)}</p>
+          <p className="text-sm text-tinta-suave">
+            {r
+              ? `${formatNumber(r.comprobantes)} ${r.comprobantes === 1 ? 'comprobante' : 'comprobantes'} y ${formatNumber(r.alicuotas)} ${r.alicuotas === 1 ? 'alícuota' : 'alícuotas'}, con el diseño de registro oficial. Se importan en «Ventas» del libro.`
+              : 'Los dos archivos de ventas que se importan en el libro, con el diseño de registro oficial.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon={FileDown} loading={bajando === 'comprobantes'} disabled={bajando !== null || !r} onClick={() => void bajar('comprobantes')}>
+            Comprobantes
+          </Button>
+          <Button variant="secondary" icon={FileDown} loading={bajando === 'alicuotas'} disabled={bajando !== null || !r} onClick={() => void bajar('alicuotas')}>
+            Alícuotas
+          </Button>
+        </div>
+      </div>
+      {resumen.isError && <FormAlert>{errorMessage(resumen.error)}</FormAlert>}
+      {error && <FormAlert>{error}</FormAlert>}
+      {r && r.omitidos.length > 0 && (
+        <FormAlert>
+          {r.omitidos.length === 1 ? 'Un comprobante no entra' : `${formatNumber(r.omitidos.length)} comprobantes no entran`} en el libro porque sus importes no cierran: {r.omitidos.map((o) => o.comprobante).join(', ')}. Hay
+          que revisarlos con el contador.
+        </FormAlert>
+      )}
+    </Card>
   );
 }
 

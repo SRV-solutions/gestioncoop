@@ -11,6 +11,7 @@ import {
   formatMoney,
   formatPrecio,
   formaDeCobro,
+  normalizarNumero,
   SERVICIO_ETIQUETA,
   SERVICIOS_CON_CUADRO,
   UNIDAD_SERVICIO,
@@ -329,7 +330,7 @@ interface Fila {
   exentoDe: string[];
 }
 
-const aNumero = (v: string) => Number(v.trim().replace(',', '.'));
+const aNumero = (v: string) => Number(normalizarNumero(v));
 /** Primer día del mes que viene. */
 function mesQueViene(hoy: string): string {
   const d = new Date(Date.UTC(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)), 1));

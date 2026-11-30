@@ -9,6 +9,7 @@ import {
   describirPrecios,
   estimarMes,
   fijoDe,
+  normalizarNumero,
   formatDate,
   formatMoney,
   formatPorcentaje,
@@ -35,7 +36,7 @@ const hoyLocal = () => {
 };
 const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Lo que se escribe en un campo de pesos («1.000», «400,50») → texto para la API («1000», «400.50»). */
-const aMonto = (escrito: string) => escrito.trim().replace(/\./g, '').replace(',', '.');
+const aMonto = (escrito: string) => normalizarNumero(escrito);
 /** Un monto guardado («1000.00») → como se escribe («1.000»). */
 const escribir = (v: string | number) => Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 });
 /** Pesos sin centavos cuando el monto es redondo. */

@@ -1,6 +1,8 @@
 // Vocabulario del padrón, compartido entre la API y el client.
 import { z } from 'zod';
+import { normalizarNumero } from './format';
 import { cuitValido } from './fiscal';
+import type { PlanCuotasDetalle } from './cuotas';
 import { formaDeCobro, SERVICIOS_CONEXION, type ServicioConexion } from './servicios';
 
 export const ESTADOS_SERVICIO = ['activo', 'suspendido', 'cortado', 'baja'] as const;
@@ -107,6 +109,8 @@ export interface ServicioDetalle {
   fechaBaja: string | null;
   tieneSubsidio: boolean;
   medidores: MedidorDetalle[];
+  /** Planes en cuotas que se cobran en la factura de este servicio. */
+  cuotas: PlanCuotasDetalle[];
 }
 
 export interface ConexionDetalle {
@@ -192,7 +196,7 @@ export interface MapaConexiones {
 /** Lectura de un medidor escrita a mano ("1520", "1.520,5" no: sin puntos de miles). Devuelve texto. */
 const lecturaSchema = (mensaje: string) =>
   z.preprocess(
-    (v) => (typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(',', '.') : v),
+    (v) => (typeof v === 'number' ? String(v) : typeof v === 'string' ? normalizarNumero(v) : v),
     z.string({ error: mensaje }).regex(/^\d{1,10}(\.\d{1,2})?$/, mensaje),
   );
 

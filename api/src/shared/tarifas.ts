@@ -1,6 +1,7 @@
 // Vocabulario de tarifas y del motor de cálculo, compartido entre la API y el client.
 // Importes, precios y cantidades viajan como texto ("2606.1688"): nunca como número con coma flotante.
 import { z } from 'zod';
+import { normalizarNumero } from './format';
 import { CATEGORIAS, CONDICIONES_IVA, type Categoria, type CondicionIva } from './padron';
 import { formaDeCobro, SERVICIO_ETIQUETA, SERVICIOS_CON_CUADRO, SERVICIOS_CONEXION, SERVICIOS_POR_PLAN, type ServicioConCuadro, type ServicioConexion } from './servicios';
 
@@ -318,7 +319,7 @@ export const fechaSchema = z
 function decimalSchema(decimales: number, mensaje = 'Escribí un número') {
   const forma = new RegExp(`^\\d{1,9}(\\.\\d{1,${decimales}})?$`);
   return z.preprocess(
-    (v) => (typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim().replace(',', '.') : v),
+    (v) => (typeof v === 'number' ? String(v) : typeof v === 'string' ? normalizarNumero(v) : v),
     z.string({ error: mensaje }).regex(forma, mensaje),
   );
 }
@@ -438,11 +439,47 @@ export const simulacionSchema = z.object({
 });
 export type SimulacionInput = z.input<typeof simulacionSchema>;
 
+/* ───────────────────────── Productos de mostrador ───────────────────────── */
+
+export interface ProductoDetalle {
+  id: number;
+  nombre: string;
+  precio: string;
+  /** `null` = no lleva control de stock (el hormigón, un derecho de conexión). */
+  stock: number | null;
+  activo: boolean;
+}
+
+const nombreProducto = z.string({ error: 'Escribí el nombre' }).trim().min(2, 'Escribí el nombre').max(80, 'Es demasiado largo');
+
+export const productoNuevoSchema = z.object({
+  nombre: nombreProducto,
+  precio: decimalSchema(2, 'Escribí el precio'),
+  /** Con cuántos arranca; `null` = no lleva control de stock. */
+  stock: z.int({ error: 'Escribí un número entero' }).min(0, 'No puede ser negativo').max(1_000_000).nullable().default(null),
+});
+export type ProductoNuevoInput = z.input<typeof productoNuevoSchema>;
+
+export const productoCambioSchema = z.object({ nombre: nombreProducto, precio: decimalSchema(2, 'Escribí el precio'), activo: z.boolean() });
+export type ProductoCambioInput = z.input<typeof productoCambioSchema>;
+
+/** Ingreso de mercadería (cantidad positiva) o ajuste de inventario (negativa). */
+export const movimientoStockSchema = z.object({
+  cantidad: z
+    .int({ error: 'Escribí un número entero' })
+    .min(-1_000_000)
+    .max(1_000_000)
+    .refine((v) => v !== 0, 'Escribí cuántos entran o salen'),
+  motivo: z.string({ error: 'Contá el motivo' }).trim().min(3, 'Contá el motivo').max(120, 'Es demasiado largo'),
+});
+export type MovimientoStockInput = z.input<typeof movimientoStockSchema>;
+
 /** Todo lo que muestra la pantalla de tarifas. */
 export interface TarifasResumen {
   hoy: string;
   cuadros: CuadroDetalle[];
   conceptos: ConceptoDetalle[];
   planes: PlanDetalle[];
+  productos: ProductoDetalle[];
   parametros: ParametrosFacturacion;
 }

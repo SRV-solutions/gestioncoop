@@ -11,8 +11,12 @@ import {
   nombreDeMes,
   SERVICIO_ETIQUETA,
   SERVICIOS_CON_CUADRO,
+  CODIGO_CUOTA,
+  cuotaDelMes,
   esMedido,
   formaDeCobro,
+  type CargoParticular,
+  type TipoPlanCuotas,
   TIMEZONE,
   VARIACION_RARA,
   type Categoria,
@@ -167,7 +171,7 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
   const n = mesNumero(o.anio, o.mes);
   const base = { cooperativaId, anio: o.anio, mes: o.mes };
 
-  const [coop, cuadros, conceptos, planes, periodos, servicios, medidores, adherentes, anteriores, deudas, pagosTardios, yaFacturados] = await Promise.all([
+  const [coop, cuadros, conceptos, planes, periodos, servicios, medidores, adherentes, anteriores, deudas, pagosTardios, yaFacturados, planesCuotas] = await Promise.all([
     Cooperativa.findByPk(cooperativaId),
     cargarCuadros(rango),
     cargarConceptos(rango),
@@ -251,6 +255,13 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
        WHERE cooperativa_id = $cooperativaId AND anio = $anio AND mes = $mes AND tipo = 'factura' AND estado IN ('emitido', 'pagado')`,
       base,
     ),
+    // Planes en cuotas que cobran este mes.
+    consulta<{ servicio_conexion_id: number; tipo: TipoPlanCuotas; descripcion: string; importe_total: string; cuotas: number; primer_mes: number; ultimo_mes: number | null }>(
+      `SELECT servicio_conexion_id, tipo, descripcion, importe_total, cuotas, primer_mes, ultimo_mes FROM planes_cuotas
+       WHERE cooperativa_id = $cooperativaId AND primer_mes <= $n AND primer_mes + cuotas - 1 >= $n AND (ultimo_mes IS NULL OR ultimo_mes >= $n)
+       ORDER BY id`,
+      { cooperativaId, n },
+    ),
   ]);
 
   const parametros: ParametrosFacturacion = parametrosDe(coop!.configJson);
@@ -264,6 +275,14 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
   for (const m of medidores) medidoresDe.set(m.servicio_conexion_id, [...(medidoresDe.get(m.servicio_conexion_id) ?? []), m]);
   const deudasDe = new Map<number, FilaDeuda[]>();
   for (const d of deudas) deudasDe.set(d.servicio_conexion_id, [...(deudasDe.get(d.servicio_conexion_id) ?? []), d]);
+  // La cuota del mes de cada plan, como cargo aparte en la factura de su servicio.
+  const cuotasDe = new Map<number, CargoParticular[]>();
+  for (const p of planesCuotas) {
+    const cuota = cuotaDelMes({ importeTotal: p.importe_total, cuotas: p.cuotas, primerMes: p.primer_mes, ultimoMes: p.ultimo_mes }, o.anio, o.mes);
+    if (!cuota) continue;
+    const cargo: CargoParticular = { codigo: CODIGO_CUOTA[p.tipo], descripcion: `${p.descripcion} · cuota ${cuota.numero} de ${p.cuotas}`, importe: cuota.importe, grupo: 'adicional' };
+    cuotasDe.set(p.servicio_conexion_id, [...(cuotasDe.get(p.servicio_conexion_id) ?? []), cargo]);
+  }
   const tardiosDe = new Map<number, FilaPagoTardio[]>();
   for (const p of pagosTardios) tardiosDe.set(p.servicio_conexion_id, [...(tardiosDe.get(p.servicio_conexion_id) ?? []), p]);
 
@@ -340,6 +359,7 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
             ? { adherentes: adherentesDe.get(s.socio_id) ?? 0, fechaAlta: sepelio.fecha_alta, fechaBaja: sepelio.fecha_baja }
             : undefined,
       conceptos,
+      cargosParticulares: cuotasDe.get(s.id),
       deudaVencida: [
         ...(deudasDe.get(s.id) ?? []).map(
           (d): DeudaVencida => ({

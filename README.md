@@ -171,6 +171,9 @@ La pantalla **Tarifas** (administración, gerencia y facturación; solo administ
 - **Planes y mora:** abonos de los servicios sin medidor (internet, TV, cloacas, telefonía fija), interés diario,
   vencimientos y regla de corte sugerido. «Nuevo plan» crea un plan; con su primer plan, el servicio pasa a ser uno de
   los que presta la cooperativa.
+- **Mostrador:** los productos que se venden en la caja con recibo (garrafas, hormigón, materiales, un derecho de
+  conexión): precio con IVA incluido, si se venden y, en los que lo llevan, el stock. «Stock» registra el ingreso de
+  mercadería o un ajuste de inventario (nunca queda negativo). La caja descuenta lo vendido y lo devuelve si se anula.
 - **Simulador:** arma una factura con las tarifas cargadas, sin guardar nada.
 
 El motor (`api/src/motor/calcular.ts`) es una función pura: `calcularFactura(entrada)` devuelve los renglones, los
@@ -227,6 +230,12 @@ auditoría (`crear`, `editar`, `alta_servicio`, `cambiar_servicio`, `cambio_medi
   sepelio y los servicios sociales: cada uno cobra la cuota del titular más la de cada adherente que sigue al cierre
   del mes. El sepelio va dentro de la factura de luz (si la conexión la tiene); los servicios sociales, cada uno en su
   factura. Con su primer cuadro en Tarifas («Otro servicio»), el servicio pasa a ser de los que presta la cooperativa.
+- **Planes en cuotas** («Gestionar» → «Cuotas en esta factura»): ventas a crédito (electrodomésticos, materiales),
+  aporte de capital u otros cargos, con su importe total, la cantidad de cuotas (hasta 60) y el primer mes, que no
+  puede ser uno ya facturado. Cada mes la factura de ese servicio suma la cuota que le toca como adicional, aparte del
+  consumo («Heladera · cuota 3 de 12»); la última ajusta los centavos (`cuotaDelMes` en `shared/cuotas.ts`). Cancelar
+  corta las cuotas que todavía no se facturaron. Para ARCA las cuotas van como no gravadas, salvo que el contador
+  defina otro tratamiento para su código (`CUOTA_VENTA`, `CUOTA_CAPITAL`, `CUOTA_OTRO`).
 - **Falta:** zonas y rutas se crean todavía por la carga inicial; tampoco se puede borrar una conexión (se dan de baja
   sus servicios).
 
@@ -364,10 +373,19 @@ Cómo está hecho (`api/src/lib/caja.ts`, `api/src/modules/caja.routes.ts`):
   (`aCentavos`, `repartirPago` en `api/src/shared/caja.ts`).
 - En la ficha de cada factura (Facturación → Comprobantes) se ven los pagos que recibió.
 
-Pendiente de este módulo: planes de pago en cuotas; cobrar una misma operación con dos medios (hoy son dos cobros);
-factura de mostrador para la venta de gas (hoy sale solo el recibo); pantalla para cargar productos y reponer stock
-(se cargan por seed); que administración cierre la caja que un cajero dejó abierta; planilla de cierre para imprimir.
+Pendiente de este módulo: refinanciar una deuda en cuotas (las cuotas de ventas y de capital ya van en la factura);
+cobrar una misma operación con dos medios (hoy son dos cobros); factura de mostrador para la venta de gas (hoy sale
+solo el recibo); que administración cierre la caja que un cajero dejó abierta; planilla de cierre para imprimir.
 El pago online y la conciliación con el banco son de la Fase 6.
+
+## Banco ortopédico
+
+Página **Banco ortopédico** (caja, facturación y administración; gerencia mira): los elementos que la cooperativa
+presta a sus socios (camas, sillas de ruedas, muletas), cada uno con su código de inventario. «Prestar» busca al socio
+y anota desde cuándo y, si se sabe, hasta cuándo; «Devolver» lo deja disponible y el préstamo queda en el historial del
+elemento. Un elemento está prestado a una sola persona a la vez (lo controla la base) y uno fuera de uso no se presta.
+Arriba avisa cuántos préstamos pasaron la fecha prevista. No se factura: si la cooperativa cobra el préstamo, va como
+un producto de mostrador o un plan en cuotas.
 
 ## Portal del socio
 
@@ -467,8 +485,18 @@ completo; el archivo las trae todas.
 - **Libro de ventas:** por fecha de emisión. La columna «IVA» suma los conceptos cuyo código empieza con `IVA`: es
   una convención, a revisar si la cooperativa nombra distinto sus conceptos.
 
+- **Libro IVA Digital de ARCA:** en el libro de ventas, «Comprobantes» y «Alícuotas» bajan los dos archivos de texto
+  que se importan en «Ventas» del libro (`LIBRO_IVA_DIGITAL_VENTAS_CBTE`, 266 posiciones, y `..._ALICUOTAS`, 62), con
+  el diseño de registro oficial (Anexo I) y en ANSI, como pide ARCA. Los importes salen del mismo cálculo con que se
+  pidió el CAE (`lib/libro-iva.ts`): los tributos internos van en su columna y el resto en «Otros tributos». Si un
+  comprobante no cierra, no se pasa y la pantalla dice cuál.
+- **Asientos del mes:** ventas, notas de crédito y cobranzas resumidas por cuenta, con su debe y su haber (cada asiento
+  cierra). Ventas por servicio, IVA débito fiscal por alícuota, cada impuesto o tasa por su nombre, intereses por mora,
+  cuotas, y las cobranzas por medio de pago y las ventas de mostrador (con IVA incluido). Las cuentas son genéricas:
+  el contador las asocia a su plan de cuentas.
+
 Pendiente de este módulo: comparar contra el mismo mes del año anterior; elegir un rango de fechas libre; programar
-el envío de un informe por email; libro de ventas con el formato de importación de ARCA; pérdidas de energía por zona
+el envío de un informe por email; pérdidas de energía por zona
 (hace falta medir cada alimentador).
 
 ## Mapa

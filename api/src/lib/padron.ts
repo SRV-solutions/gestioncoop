@@ -1,11 +1,15 @@
 // Fichas del padrón: un socio o una conexión con sus servicios, medidores y adherentes, como los ve la oficina.
 import {
+  cuotaDelMes,
   SERVICIOS_CONEXION,
+  textoDeMes,
+  type PlanCuotasDetalle,
   type ConexionDetalle,
   type ConexionFicha,
   type SocioDetalle,
 } from '../shared';
-import { BeneficiarioSepelio, Conexion, Medidor, Plan, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
+import { BeneficiarioSepelio, Conexion, Medidor, Plan, PlanCuotasModel, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
+import { hoy } from './tarifas';
 import { notFound } from './errors';
 
 const ORDEN_SERVICIOS = new Map<string, number>(SERVICIOS_CONEXION.map((s, i) => [s, i]));
@@ -20,6 +24,7 @@ export const CON_SERVICIOS = [
     include: [
       { model: Plan, as: 'plan' },
       { model: Medidor, as: 'medidores' },
+      { model: PlanCuotasModel, as: 'cuotas' },
     ],
   },
 ];
@@ -59,6 +64,7 @@ export function toConexionDetalle(c: Conexion): ConexionDetalle {
           lecturaInicial: m.lecturaInicial ?? null,
           lecturaFinal: m.lecturaFinal ?? null,
         })),
+      cuotas: [...(s.cuotas ?? [])].sort((a, b) => a.primerMes - b.primerMes || a.id - b.id).map(planCuotasDetalle),
     })),
   };
 }
@@ -99,5 +105,22 @@ export async function fichaDeConexion(id: number): Promise<ConexionFicha> {
   return {
     ...toConexionDetalle(conexion),
     socio: { id: conexion.socio.id, numero: conexion.socio.numero, nombre: conexion.socio.nombre },
+  };
+}
+
+/** Un plan en cuotas como se ve en la ficha, con la cuota que le toca al mes en curso. */
+export function planCuotasDetalle(p: PlanCuotasModel): PlanCuotasDetalle {
+  const [anio, mes] = hoy().split('-').map(Number) as [number, number];
+  const plan = { importeTotal: p.importeTotal, cuotas: p.cuotas, primerMes: p.primerMes, ultimoMes: p.ultimoMes ?? null };
+  return {
+    id: p.id,
+    tipo: p.tipo,
+    descripcion: p.descripcion,
+    importeTotal: p.importeTotal,
+    cuotas: p.cuotas,
+    primerMes: textoDeMes(p.primerMes),
+    canceladoEl: p.canceladoEl ?? null,
+    motivoCancelacion: p.motivoCancelacion ?? null,
+    cuotaDelMes: cuotaDelMes(plan, anio, mes),
   };
 }

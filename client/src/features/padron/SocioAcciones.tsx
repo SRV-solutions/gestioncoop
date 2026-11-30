@@ -1,6 +1,6 @@
 // Ficha del socio: adherentes del sepelio, cambio de titular de una conexión y baja del socio.
-import { useEffect, useState, type FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState, type FormEvent } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { HeartHandshake, Plus, UserX } from 'lucide-react';
 import {
   formatDate,
@@ -8,12 +8,12 @@ import {
   type AdherenteInput,
   type ConexionDetalle,
   type ConexionFicha,
-  type Page,
   type SocioDetalle,
   type SocioListado,
   type TitularInput,
 } from '@shared';
-import { api, qs } from '../../lib/api';
+import { api } from '../../lib/api';
+import { BuscarSocio } from '../../components/BuscarSocio';
 import { Button, Field, FormAlert } from '../../components/ui';
 import { erroresDe, Marco, Pie } from './formularios';
 
@@ -158,19 +158,7 @@ interface CambioTitularProps {
 }
 
 export function CambioTitular({ conexion, socioActual, alCerrar, alGuardar }: CambioTitularProps) {
-  const [texto, setTexto] = useState('');
-  const [q, setQ] = useState('');
   const [elegido, setElegido] = useState<SocioListado | null>(null);
-  useEffect(() => {
-    const t = setTimeout(() => setQ(texto.trim()), 250);
-    return () => clearTimeout(t);
-  }, [texto]);
-  const busqueda = useQuery({
-    queryKey: ['padron-socios', q, '', 'titular'],
-    queryFn: () => api.get<Page<SocioListado>>(`/padron/socios${qs({ q, limit: 6 })}`),
-    enabled: q.length >= 2,
-  });
-  const candidatos = (busqueda.data?.items ?? []).filter((s) => s.id !== socioActual && s.estado === 'activo');
   const pedido = useMutation({ mutationFn: (datos: TitularInput) => api.post<ConexionFicha>(`/padron/conexiones/${conexion.id}/titular`, datos), onSuccess: alGuardar });
   const { campos, general } = erroresDe(pedido.error);
 
@@ -197,20 +185,7 @@ export function CambioTitular({ conexion, socioActual, alCerrar, alGuardar }: Ca
         </div>
       ) : (
         <>
-          <Field label="Buscar el socio nuevo" autoFocus value={texto} onChange={(e) => setTexto(e.target.value)} hint="Nombre, DNI o número de socio. Si todavía no es socio, primero dalo de alta." />
-          {candidatos.length > 0 && (
-            <ul className="divide-y divide-linea rounded-xl border border-linea">
-              {candidatos.map((s) => (
-                <li key={s.id}>
-                  <button type="button" onClick={() => setElegido(s)} className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left hover:bg-marca-tenue">
-                    <span className="tabular-nums text-tinta-suave">{s.numero}</span>
-                    <span className="min-w-0 flex-1 truncate font-semibold text-tinta">{s.nombre}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {q.length >= 2 && busqueda.isSuccess && candidatos.length === 0 && <p className="text-sm text-tinta-suave">No encontramos socios activos con eso.</p>}
+          <BuscarSocio label="Buscar el socio nuevo" excepto={socioActual} alElegir={setElegido} hint="Nombre, DNI o número de socio. Si todavía no es socio, primero dalo de alta." />
         </>
       )}
       <Button variant="secondary" onClick={alCerrar}>

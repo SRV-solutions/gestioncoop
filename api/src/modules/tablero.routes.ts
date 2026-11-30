@@ -8,9 +8,11 @@ import {
   INFORMES,
   INFORMES_DEF,
   informeQuerySchema,
+  libroIvaQuerySchema,
   tableroQuerySchema,
   type CatalogoInformes,
   type InformeDatos,
+  type ResumenLibroIva,
 } from '../shared';
 import { sequelize } from '../db';
 import { BalanceEnergia, Cooperativa, Usuario } from '../models';
@@ -18,6 +20,7 @@ import { writeAudit } from '../lib/audit';
 import { notFound, ok, parse } from '../lib/errors';
 import { exportarInforme, type Archivo } from '../lib/exportar';
 import { armarInforme } from '../lib/informes';
+import { libroIvaVentas } from '../lib/libro-iva';
 import { armarTablero, resolverSeleccion } from '../lib/tablero';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
@@ -65,6 +68,35 @@ function enviarArchivo(res: Response, archivo: Archivo): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(archivo.contenido);
 }
+
+/* ───────────────────────── Libro IVA Digital (ARCA) ───────────────────────── */
+
+const ARCHIVOS_LIBRO_IVA = { comprobantes: 'CBTE', alicuotas: 'ALICUOTAS' } as const;
+
+/** Cuántos comprobantes y alícuotas van, y cuáles no se pueden pasar (antes de bajar los archivos). */
+informesRouter.get('/libro-iva-digital', async (req, res) => {
+  const { anio, mes } = parse(libroIvaQuerySchema, req.query);
+  const libro = await libroIvaVentas(anio, mes);
+  const body: ResumenLibroIva = { comprobantes: libro.cantidad, alicuotas: libro.cantidadAlicuotas, omitidos: libro.omitidos };
+  ok(res, body);
+});
+
+/** Los dos archivos de texto que se importan en el Libro IVA Digital de ARCA. */
+informesRouter.get('/libro-iva-digital/:archivo', async (req, res) => {
+  const archivo = z.enum(['comprobantes', 'alicuotas']).safeParse(req.params.archivo);
+  if (!archivo.success) throw notFound('Ese archivo no existe');
+  const { anio, mes } = parse(libroIvaQuerySchema, req.query);
+  const libro = await libroIvaVentas(anio, mes);
+  const nombre = `LIBRO_IVA_DIGITAL_VENTAS_${ARCHIVOS_LIBRO_IVA[archivo.data]}_${anio}${String(mes).padStart(2, '0')}.txt`;
+  await writeAudit({
+    accion: 'exportar_libro_iva',
+    entidad: 'informe',
+    entidadId: 'libro-iva-digital',
+    despues: { archivo: archivo.data, anio, mes, comprobantes: libro.cantidad, omitidos: libro.omitidos.length },
+  });
+  // ARCA pide los archivos en ANSI (Windows).
+  enviarArchivo(res, { nombre, mime: 'text/plain; charset=windows-1252', contenido: Buffer.from(libro[archivo.data], 'latin1') });
+});
 
 informesRouter.get('/:clave', async (req, res) => {
   const clave = z.enum(INFORMES).safeParse(req.params.clave);

@@ -6,6 +6,7 @@ import {
   altaServicioSchema,
   bajaAdherenteSchema,
   bajaServicioSchema,
+  cancelarPlanSchema,
   CATEGORIA_ETIQUETA,
   cambioMedidorSchema,
   cambioServicioSchema,
@@ -13,6 +14,9 @@ import {
   estadoServicioSchema,
   formaDeCobro,
   formatMoney,
+  indiceDeMes,
+  nombreDeMes,
+  planCuotasSchema,
   socioSchema,
   titularSchema,
   type Categoria,
@@ -21,9 +25,10 @@ import {
   type SocioDatos,
 } from '../shared';
 import { sequelize } from '../db';
-import { BeneficiarioSepelio, Conexion, Medidor, Plan, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
+import { BeneficiarioSepelio, Conexion, Medidor, Plan, PlanCuotasModel, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
 import { writeAudit } from '../lib/audit';
 import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
+import { ultimoDiaFacturado } from '../lib/facturacion';
 import { detalleSocio, fichaDeConexion } from '../lib/padron';
 import { hoy } from '../lib/tarifas';
 import { requireCooperativaId } from '../lib/tenant';
@@ -449,4 +454,48 @@ padronGestionRouter.post('/adherentes/:id/baja', async (req, res) => {
     await writeAudit({ accion: 'baja_adherente', entidad: 'socio', entidadId: adherente.socioId, antes: null, despues: { nombre: adherente.nombre, bajaEl }, transaction });
   });
   ok(res, await detalleSocio(adherente.socioId));
+});
+
+/* ───────────────────────── Planes en cuotas ───────────────────────── */
+
+/** Un plan en cuotas en la factura de un servicio de la conexión. Arranca en un mes que todavía no se facturó. */
+padronGestionRouter.post('/conexiones/:id/cuotas', async (req, res) => {
+  const conexion = await Conexion.findByPk(idParam(req));
+  if (!conexion) throw notFound('No encontramos esa conexión');
+  const input = parse(planCuotasSchema, req.body);
+  const servicio = await ServicioConexionModel.findOne({ where: { id: input.servicioId, conexionId: conexion.id } });
+  if (!servicio) throw datosMarcados({ servicioId: 'Elegí un servicio de esta conexión' });
+  if (servicio.estado === 'baja') throw datosMarcados({ servicioId: 'Ese servicio está dado de baja' });
+  const [anio, mes] = input.primerMes.split('-').map(Number) as [number, number];
+  const primerMes = indiceDeMes(anio, mes);
+  const facturado = await ultimoDiaFacturado();
+  if (facturado && primerMes <= indiceDeMes(facturado.anio, facturado.mes)) {
+    throw datosMarcados({ primerMes: `Ya se emitieron las facturas de ${nombreDeMes(facturado.anio, facturado.mes)}: elegí un mes posterior` });
+  }
+
+  await sequelize.transaction(async (transaction) => {
+    const { tipo, descripcion, importeTotal, cuotas } = input;
+    const plan = await PlanCuotasModel.create({ servicioConexionId: servicio.id, tipo, descripcion, importeTotal, cuotas, primerMes, creadoPor: req.auth!.userId }, { transaction });
+    const despues = { plan: plan.id, servicio: servicio.servicio, tipo, descripcion, importeTotal, cuotas, primerMes: input.primerMes };
+    await writeAudit({ accion: 'crear_plan_cuotas', entidad: 'conexion', entidadId: conexion.id, antes: null, despues, transaction });
+  });
+  ok(res, await fichaDeConexion(conexion.id), 201);
+});
+
+/** Cancelar un plan: no cobra más cuotas desde la próxima facturación. Lo facturado queda. */
+padronGestionRouter.post('/cuotas/:id/cancelar', async (req, res) => {
+  const plan = await PlanCuotasModel.findByPk(idParam(req));
+  if (!plan) throw notFound('No encontramos ese plan');
+  if (plan.canceladoEl) throw conflict('Ese plan ya está cancelado');
+  const { motivo } = parse(cancelarPlanSchema, req.body);
+  const servicio = await ServicioConexionModel.findByPk(plan.servicioConexionId);
+  const facturado = await ultimoDiaFacturado();
+  // El último mes que cobra es el último ya facturado (o el anterior al primero, si nunca cobró).
+  const ultimoMes = Math.max(facturado ? indiceDeMes(facturado.anio, facturado.mes) : 0, plan.primerMes - 1);
+
+  await sequelize.transaction(async (transaction) => {
+    await plan.update({ ultimoMes, canceladoEl: hoy(), motivoCancelacion: motivo }, { transaction });
+    await writeAudit({ accion: 'cancelar_plan_cuotas', entidad: 'conexion', entidadId: servicio!.conexionId, antes: null, despues: { plan: plan.id, descripcion: plan.descripcion, motivo }, transaction });
+  });
+  ok(res, await fichaDeConexion(servicio!.conexionId));
 });

@@ -8,7 +8,7 @@ import {
   type InferCreationAttributes,
   type NonAttribute,
 } from 'sequelize';
-import { normalizeText, type Categoria, type CondicionIva, type EstadoServicio, type ServicioConexion, type TipoZona } from '../shared';
+import { normalizeText, type Categoria, type CondicionIva, type EstadoServicio, type ServicioConexion, type TipoPlanCuotas, type TipoZona } from '../shared';
 import { sequelize } from '../db';
 import { Usuario } from './core';
 
@@ -221,6 +221,7 @@ export class ServicioConexionModel extends Model<
 
   declare plan?: NonAttribute<Plan | null>;
   declare medidores?: NonAttribute<Medidor[]>;
+  declare cuotas?: NonAttribute<PlanCuotasModel[]>;
 }
 
 ServicioConexionModel.init(
@@ -314,6 +315,104 @@ BeneficiarioSepelio.init(
   { sequelize, tableName: 'beneficiarios_sepelio' },
 );
 
+/* ───────────────────────── Planes en cuotas ───────────────────────── */
+
+export class PlanCuotasModel extends Model<InferAttributes<PlanCuotasModel>, InferCreationAttributes<PlanCuotasModel>> {
+  declare id: CreationOptional<number>;
+  declare cooperativaId: CreationOptional<number>;
+  declare servicioConexionId: ForeignKey<ServicioConexionModel['id']>;
+  declare tipo: TipoPlanCuotas;
+  declare descripcion: string;
+  declare importeTotal: string;
+  declare cuotas: number;
+  /** Año × 12 + mes. */
+  declare primerMes: number;
+  declare ultimoMes: CreationOptional<number | null>;
+  declare canceladoEl: CreationOptional<string | null>;
+  declare motivoCancelacion: CreationOptional<string | null>;
+  declare creadoPor: CreationOptional<number | null>;
+  declare creadoEl: CreationOptional<Date>;
+  declare actualizadoEl: CreationOptional<Date>;
+}
+
+PlanCuotasModel.init(
+  {
+    id,
+    cooperativaId,
+    servicioConexionId: { type: DataTypes.INTEGER, allowNull: false },
+    tipo: { type: DataTypes.STRING(10), allowNull: false },
+    descripcion: { type: DataTypes.STRING(60), allowNull: false },
+    importeTotal: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+    cuotas: { type: DataTypes.SMALLINT, allowNull: false },
+    primerMes: { type: DataTypes.INTEGER, allowNull: false },
+    ultimoMes: { type: DataTypes.INTEGER, allowNull: true },
+    canceladoEl: { type: DataTypes.DATEONLY, allowNull: true },
+    motivoCancelacion: { type: DataTypes.STRING(200), allowNull: true },
+    creadoPor: { type: DataTypes.INTEGER, allowNull: true },
+    creadoEl: DataTypes.DATE,
+    actualizadoEl: DataTypes.DATE,
+  },
+  { sequelize, modelName: 'PlanCuotas', tableName: 'planes_cuotas' },
+);
+
+/* ───────────────────────── Banco ortopédico ───────────────────────── */
+
+export class ElementoPrestamoModel extends Model<InferAttributes<ElementoPrestamoModel>, InferCreationAttributes<ElementoPrestamoModel>> {
+  declare id: CreationOptional<number>;
+  declare cooperativaId: CreationOptional<number>;
+  declare nombre: string;
+  declare codigo: string;
+  declare activo: CreationOptional<boolean>;
+  declare creadoEl: CreationOptional<Date>;
+  declare actualizadoEl: CreationOptional<Date>;
+  declare prestamos?: NonAttribute<PrestamoElementoModel[]>;
+}
+
+ElementoPrestamoModel.init(
+  {
+    id,
+    cooperativaId,
+    nombre: { type: DataTypes.STRING(80), allowNull: false },
+    codigo: { type: DataTypes.STRING(20), allowNull: false },
+    activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    creadoEl: DataTypes.DATE,
+    actualizadoEl: DataTypes.DATE,
+  },
+  { sequelize, modelName: 'ElementoPrestamo', tableName: 'elementos_prestamo' },
+);
+
+export class PrestamoElementoModel extends Model<InferAttributes<PrestamoElementoModel>, InferCreationAttributes<PrestamoElementoModel>> {
+  declare id: CreationOptional<number>;
+  declare cooperativaId: CreationOptional<number>;
+  declare elementoId: ForeignKey<ElementoPrestamoModel['id']>;
+  declare socioId: ForeignKey<Socio['id']>;
+  declare desde: string;
+  declare hastaPrevisto: CreationOptional<string | null>;
+  declare devueltoEl: CreationOptional<string | null>;
+  declare nota: CreationOptional<string | null>;
+  declare creadoPor: CreationOptional<number | null>;
+  declare creadoEl: CreationOptional<Date>;
+  declare actualizadoEl: CreationOptional<Date>;
+  declare socio?: NonAttribute<Socio>;
+}
+
+PrestamoElementoModel.init(
+  {
+    id,
+    cooperativaId,
+    elementoId: { type: DataTypes.INTEGER, allowNull: false },
+    socioId: { type: DataTypes.INTEGER, allowNull: false },
+    desde: { type: DataTypes.DATEONLY, allowNull: false },
+    hastaPrevisto: { type: DataTypes.DATEONLY, allowNull: true },
+    devueltoEl: { type: DataTypes.DATEONLY, allowNull: true },
+    nota: { type: DataTypes.STRING(200), allowNull: true },
+    creadoPor: { type: DataTypes.INTEGER, allowNull: true },
+    creadoEl: DataTypes.DATE,
+    actualizadoEl: DataTypes.DATE,
+  },
+  { sequelize, modelName: 'PrestamoElemento', tableName: 'prestamos_elementos' },
+);
+
 /* ───────────────────────── Relaciones ───────────────────────── */
 
 Socio.hasMany(Conexion, { foreignKey: 'socioId', as: 'conexiones' });
@@ -331,4 +430,7 @@ Conexion.hasMany(ServicioConexionModel, { foreignKey: 'conexionId', as: 'servici
 ServicioConexionModel.belongsTo(Conexion, { foreignKey: 'conexionId', as: 'conexion' });
 ServicioConexionModel.belongsTo(Plan, { foreignKey: 'planId', as: 'plan' });
 ServicioConexionModel.hasMany(Medidor, { foreignKey: 'servicioConexionId', as: 'medidores' });
+ServicioConexionModel.hasMany(PlanCuotasModel, { foreignKey: 'servicioConexionId', as: 'cuotas' });
+ElementoPrestamoModel.hasMany(PrestamoElementoModel, { foreignKey: 'elementoId', as: 'prestamos' });
+PrestamoElementoModel.belongsTo(Socio, { foreignKey: 'socioId', as: 'socio' });
 Medidor.belongsTo(ServicioConexionModel, { foreignKey: 'servicioConexionId', as: 'servicio' });

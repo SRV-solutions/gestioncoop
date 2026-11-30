@@ -1,6 +1,7 @@
 // Vocabulario de la caja (Fase 5), compartido entre la API y el client: apertura y cierre con
 // arqueo, cobros en el mostrador, recibos y venta de productos.
 import { z } from 'zod';
+import { normalizarNumero } from './format';
 import type { ServicioConexion } from './servicios';
 
 /* ───────────────────────── Dinero sin decimales flotantes ───────────────────────── */
@@ -23,11 +24,8 @@ export function deCentavos(centavos: number): string {
  * Devuelve `"50000.00"`, o `null` si no es un importe.
  */
 export function leerImporte(texto: string): string | null {
-  let t = texto.replace(/[\s$]/g, '');
+  const t = normalizarNumero(texto.replace(/[\s$]/g, ''));
   if (!t) return null;
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
-  // Sin coma: un punto seguido de tres cifras separa miles; si no, es el decimal.
-  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
   if (!/^\d{1,11}(\.\d{1,2})?$/.test(t)) return null;
   return deCentavos(aCentavos(t));
 }

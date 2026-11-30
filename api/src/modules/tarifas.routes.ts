@@ -5,7 +5,10 @@ import {
   conceptoNuevoSchema,
   cuadroNuevoSchema,
   parametrosFacturacionSchema,
+  movimientoStockSchema,
   planNuevoSchema,
+  productoCambioSchema,
+  productoNuevoSchema,
   planPrecioSchema,
   SERVICIOS,
   esMedido,
@@ -14,11 +17,12 @@ import {
   nombreDeMes,
   type EntradaFactura,
   type PlanDetalle,
+  type ProductoDetalle,
   type Servicio,
   type TarifasResumen,
 } from '../shared';
 import { sequelize } from '../db';
-import { Concepto, Cooperativa, CuadroTarifario, Escalon, Plan, ServicioConexionModel } from '../models';
+import { Concepto, Cooperativa, CuadroTarifario, Escalon, Plan, Producto, ServicioConexionModel } from '../models';
 import { writeAudit } from '../lib/audit';
 import { clearCooperativaCache } from '../lib/cooperativas';
 import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
@@ -52,8 +56,8 @@ async function listarPlanes(): Promise<PlanDetalle[]> {
 /* ───────────────────────── Todo lo que muestra la pantalla ───────────────────────── */
 
 tarifasRouter.get('/', async (_req, res) => {
-  const [cuadros, conceptos, planes, parametros] = await Promise.all([cargarCuadros(), cargarConceptos(), listarPlanes(), cargarParametros()]);
-  const body: TarifasResumen = { hoy: hoy(), cuadros, conceptos, planes, parametros };
+  const [cuadros, conceptos, planes, parametros, productos] = await Promise.all([cargarCuadros(), cargarConceptos(), listarPlanes(), cargarParametros(), listarProductos()]);
+  const body: TarifasResumen = { hoy: hoy(), cuadros, conceptos, planes, parametros, productos };
   ok(res, body);
 });
 
@@ -244,6 +248,62 @@ tarifasRouter.put('/planes/:id', soloAdmin, async (req, res) => {
     await writeAudit({ accion: 'cambiar_precio', entidad: 'plan', entidadId: plan.id, antes, despues: { precio }, transaction });
   });
   ok(res, (await listarPlanes()).find((p) => p.id === plan.id));
+});
+
+/* ───────────────────────── Productos de mostrador ───────────────────────── */
+
+const productoDetalle = (p: Producto): ProductoDetalle => ({ id: p.id, nombre: p.nombre, precio: Number(p.precio).toFixed(2), stock: p.stock ?? null, activo: p.activo });
+async function listarProductos(): Promise<ProductoDetalle[]> {
+  return (await Producto.findAll({ order: [['activo', 'DESC'], ['nombre', 'ASC']] })).map(productoDetalle);
+}
+async function productoDeLaRuta(req: Parameters<typeof idParam>[0]): Promise<Producto> {
+  const producto = await Producto.findByPk(idParam(req));
+  if (!producto) throw notFound('No encontramos ese producto');
+  return producto;
+}
+
+tarifasRouter.post('/productos', soloAdmin, async (req, res) => {
+  const input = parse(productoNuevoSchema, req.body);
+  const producto = await sequelize.transaction(async (transaction) => {
+    const creado = await Producto.create(input, { transaction });
+    await writeAudit({ accion: 'crear', entidad: 'producto', entidadId: creado.id, antes: null, despues: input, transaction });
+    return creado;
+  });
+  ok(res, productoDetalle(await producto.reload()), 201);
+});
+
+/** Nombre, precio y si se vende. El precio nuevo rige desde el próximo cobro. */
+tarifasRouter.put('/productos/:id', soloAdmin, async (req, res) => {
+  const producto = await productoDeLaRuta(req);
+  const input = parse(productoCambioSchema, req.body);
+  const actual = productoDetalle(producto);
+  const claves = (['nombre', 'precio', 'activo'] as const).filter((k) => actual[k] !== input[k]);
+  if (claves.length) {
+    await sequelize.transaction(async (transaction) => {
+      await producto.update(input, { transaction });
+      const antes = Object.fromEntries(claves.map((k) => [k, actual[k]]));
+      const despues = Object.fromEntries(claves.map((k) => [k, input[k]]));
+      await writeAudit({ accion: 'editar', entidad: 'producto', entidadId: producto.id, antes, despues, transaction });
+    });
+  }
+  ok(res, productoDetalle(await producto.reload()));
+});
+
+/** Ingreso de mercadería o ajuste de inventario. El stock nunca queda negativo. */
+tarifasRouter.post('/productos/:id/stock', soloAdmin, async (req, res) => {
+  const { cantidad, motivo } = parse(movimientoStockSchema, req.body);
+  const id = idParam(req);
+  const producto = await sequelize.transaction(async (transaction) => {
+    const p = await Producto.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!p) throw notFound('No encontramos ese producto');
+    if (p.stock === null) throw conflict('Ese producto no lleva control de stock');
+    const stock = p.stock + cantidad;
+    if (stock < 0) throw badRequest('Revisá los datos marcados', { cantidad: `Hay ${p.stock}: no pueden salir ${-cantidad}` });
+    await p.update({ stock }, { transaction });
+    await writeAudit({ accion: 'mover_stock', entidad: 'producto', entidadId: p.id, antes: { stock: p.stock - cantidad }, despues: { cantidad, stock, motivo }, transaction });
+    return p;
+  });
+  ok(res, productoDetalle(producto));
 });
 
 tarifasRouter.put('/parametros', soloAdmin, async (req, res) => {

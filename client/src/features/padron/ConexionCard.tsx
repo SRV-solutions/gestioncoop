@@ -1,5 +1,5 @@
-import { ArrowLeftRight, Gauge, MapPin, Pencil, Plus, Route } from 'lucide-react';
-import { CATEGORIA_ETIQUETA, formatDate, SERVICIO_ETIQUETA, type ConexionDetalle, type ServicioDetalle } from '@shared';
+import { ArrowLeftRight, CalendarClock, Gauge, MapPin, Pencil, Plus, Route } from 'lucide-react';
+import { CATEGORIA_ETIQUETA, formatDate, formatMoney, SERVICIO_ETIQUETA, type ConexionDetalle, type ServicioDetalle } from '@shared';
 import { EstadoServicioBadge, SERVICIO_ICON } from '../../components/servicios';
 import { Badge, Button } from '../../components/ui';
 
@@ -37,6 +37,17 @@ function Servicio({ s, alGestionar }: { s: ServicioDetalle; alGestionar?: () => 
             </span>
           </p>
         )}
+        {s.cuotas
+          .filter((c) => c.canceladoEl === null)
+          .map((c) => (
+            <p key={`cuota-${c.id}`} className="flex flex-wrap items-center gap-x-1.5 text-sm text-tinta">
+              <CalendarClock className="size-4 shrink-0 text-tinta-suave" aria-hidden />
+              {c.descripcion}
+              <span className="text-tinta-suave">
+                · {c.cuotaDelMes ? `cuota ${c.cuotaDelMes.numero} de ${c.cuotas}: ${formatMoney(c.cuotaDelMes.importe)}` : `${c.cuotas} cuotas desde ${c.primerMes.slice(5)}/${c.primerMes.slice(0, 4)}`}
+              </span>
+            </p>
+          ))}
         {anteriores.map((m) => (
           <p key={m.id} className="pl-[1.375rem] text-xs text-tinta-suave">
             Antes: <span className="tabular-nums">{m.numero}</span>, retirado el {m.retiradoEl ? formatDate(m.retiradoEl) : '—'}

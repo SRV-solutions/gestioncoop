@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calculator, Layers, Percent, Wifi, type LucideIcon } from 'lucide-react';
+import { Calculator, Layers, Percent, ShoppingBasket, Wifi, type LucideIcon } from 'lucide-react';
 import type { TarifasResumen } from '@shared';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -8,6 +8,7 @@ import { cn } from '../../lib/cn';
 import { ErrorState, PageHeader, Skeleton } from '../../components/ui';
 import { Conceptos } from './Conceptos';
 import { Cuadros } from './Cuadros';
+import { Mostrador } from './Mostrador';
 import { PlanesYMora } from './PlanesYMora';
 import { Simulador } from './Simulador';
 
@@ -15,6 +16,7 @@ const VISTAS = [
   { id: 'cuadros', etiqueta: 'Cuadros tarifarios', icon: Layers },
   { id: 'conceptos', etiqueta: 'Impuestos y cargos', icon: Percent },
   { id: 'planes', etiqueta: 'Planes y mora', icon: Wifi },
+  { id: 'mostrador', etiqueta: 'Mostrador', icon: ShoppingBasket },
   { id: 'simulador', etiqueta: 'Simulador', icon: Calculator },
 ] as const satisfies readonly { id: string; etiqueta: string; icon: LucideIcon }[];
 type Vista = (typeof VISTAS)[number]['id'];
@@ -82,6 +84,8 @@ export function TarifasPage() {
           <Conceptos datos={consulta.data} puedeEditar={puedeEditar} alCambiar={alCambiar} />
         ) : vista === 'planes' ? (
           <PlanesYMora datos={consulta.data} puedeEditar={puedeEditar} alCambiar={alCambiar} />
+        ) : vista === 'mostrador' ? (
+          <Mostrador datos={consulta.data} puedeEditar={puedeEditar} alCambiar={alCambiar} />
         ) : (
           <Simulador datos={consulta.data} />
         )}

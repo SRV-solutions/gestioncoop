@@ -205,7 +205,7 @@ export type BalanceInput = z.input<typeof balanceSchema>;
 
 /* ───────────────────────── Informes ───────────────────────── */
 
-export const INFORMES = ['padron', 'deuda', 'libro-ventas', 'recaudacion', 'lecturas', 'cortes', 'consumos-zona'] as const;
+export const INFORMES = ['padron', 'deuda', 'libro-ventas', 'asientos', 'recaudacion', 'lecturas', 'cortes', 'consumos-zona'] as const;
 export type ClaveInforme = (typeof INFORMES)[number];
 
 export type FiltroInforme = 'periodo' | 'servicio' | 'zona';
@@ -217,11 +217,17 @@ export interface InformeDef {
   filtros: FiltroInforme[];
 }
 
-/** SPEC 6.9: los siete informes exportables. */
+/** Los informes exportables (SPEC 6.9, más los asientos para el contador). */
 export const INFORMES_DEF: InformeDef[] = [
   { clave: 'deuda', titulo: 'Deuda por socio', descripcion: 'Quién debe, cuánto, cuántas facturas y desde cuándo. Es el informe de morosos.', filtros: ['servicio', 'zona'] },
   { clave: 'cortes', titulo: 'Cortes sugeridos', descripcion: 'Conexiones que llegaron a la cantidad de facturas vencidas que fija la cooperativa. Nunca se corta solo: es una lista para decidir.', filtros: ['servicio', 'zona'] },
   { clave: 'libro-ventas', titulo: 'Libro de ventas', descripcion: 'Todos los comprobantes emitidos en el mes, con el neto, el IVA y los demás tributos.', filtros: ['periodo', 'servicio', 'zona'] },
+  {
+    clave: 'asientos',
+    titulo: 'Asientos del mes',
+    descripcion: 'Ventas, notas de crédito y cobranzas del mes resumidas por cuenta, con su debe y su haber, para pasarlas al sistema contable.',
+    filtros: ['periodo'],
+  },
   { clave: 'recaudacion', titulo: 'Recaudación diaria', descripcion: 'Lo que entró cada día del mes, por medio de pago.', filtros: ['periodo'] },
   { clave: 'lecturas', titulo: 'Lecturas del mes', descripcion: 'Cada medidor leído: anterior, actual, consumo, novedades y quién lo leyó.', filtros: ['periodo', 'servicio', 'zona'] },
   { clave: 'consumos-zona', titulo: 'Consumos por zona', descripcion: 'Energía y agua facturadas en el mes en cada barrio o paraje.', filtros: ['periodo', 'servicio', 'zona'] },
@@ -230,6 +236,20 @@ export const INFORMES_DEF: InformeDef[] = [
 
 export const FORMATOS_INFORME = ['json', 'xlsx', 'csv', 'pdf'] as const;
 export type FormatoInforme = (typeof FORMATOS_INFORME)[number];
+
+/** El mes del Libro IVA Digital: es obligatorio (el libro es mensual). */
+export const libroIvaQuerySchema = z.object({
+  anio: z.coerce.number({ error: 'Elegí el mes' }).int().min(2000).max(2100),
+  mes: z.coerce.number({ error: 'Elegí el mes' }).int().min(1).max(12),
+});
+
+/** Lo que va a tener el Libro IVA Digital de un mes, antes de bajar los archivos. */
+export interface ResumenLibroIva {
+  comprobantes: number;
+  alicuotas: number;
+  /** Comprobantes que no entran en el libro porque sus importes no cierran: hay que revisarlos. */
+  omitidos: { comprobante: string; motivo: string }[];
+}
 
 export const informeQuerySchema = z
   .object({ ...filtros, formato: z.enum(FORMATOS_INFORME).default('json') })

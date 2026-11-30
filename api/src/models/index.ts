@@ -1,7 +1,19 @@
 import { scopeByCooperativa } from '../lib/tenant';
 import { Caja, Pago, PagoAplicacion, PagoItem, Producto } from './caja';
 import { Auditoria, ComisionSrv, CooperativaImagen, Usuario } from './core';
-import { BeneficiarioSepelio, Conexion, Medidor, Plan, Ruta, ServicioConexionModel, Socio, Zona } from './padron';
+import {
+  BeneficiarioSepelio,
+  Conexion,
+  ElementoPrestamoModel,
+  Medidor,
+  Plan,
+  PlanCuotasModel,
+  PrestamoElementoModel,
+  Ruta,
+  ServicioConexionModel,
+  Socio,
+  Zona,
+} from './padron';
 import { Comprobante, ComprobanteRenglon, Notificacion, Numerador, ProcesoFacturacionModel } from './facturacion';
 import { Lectura, LecturaFoto, Periodo } from './lecturas';
 import { CorteProgramadoModel, IntentoPago, PasarelaSimulada, Reclamo, ReclamoEvento, ReclamoFoto } from './portal';
@@ -33,6 +45,9 @@ export const SCOPED_MODELS = [
   ServicioConexionModel,
   Medidor,
   BeneficiarioSepelio,
+  PlanCuotasModel,
+  ElementoPrestamoModel,
+  PrestamoElementoModel,
   CuadroTarifario,
   Escalon,
   Concepto,

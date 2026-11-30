@@ -287,6 +287,33 @@ describe('planes y parámetros', () => {
     expect(conCategoria.body.error.fields.categoria).toBe('Nichos y cementerio no lleva categoría');
   });
 
+  it('productos de mostrador: alta, precio, baja y reposición de stock, con su auditoría', async () => {
+    const hormigon = await admin.post('/api/v1/tarifas/productos').send({ nombre: 'Hormigón H21 (m³)', precio: '95.000', stock: null });
+    expect(hormigon.status).toBe(201);
+    expect(hormigon.body.data).toMatchObject({ nombre: 'Hormigón H21 (m³)', precio: '95000.00', stock: null, activo: true });
+    const garrafa = (await admin.post('/api/v1/tarifas/productos').send({ nombre: 'Garrafa 10 kg', precio: '18500', stock: 40 })).body.data;
+    expect((await resumen()).productos.map((p) => p.nombre)).toEqual(expect.arrayContaining(['Hormigón H21 (m³)', 'Garrafa 10 kg']));
+    // La caja los ofrece.
+    const enCaja = async () => ((await (await loginAs('caja@a.test')).get('/api/v1/caja/productos')).body.data as { nombre: string }[]).map((p) => p.nombre);
+    expect(await enCaja()).toContain('Garrafa 10 kg');
+
+    const cambio = await admin.put(`/api/v1/tarifas/productos/${garrafa.id}`).send({ nombre: 'Garrafa 10 kg', precio: '19.900,00', activo: false });
+    expect(cambio.body.data).toMatchObject({ precio: '19900.00', activo: false });
+    expect(await enCaja()).not.toContain('Garrafa 10 kg');
+    const audit = await runInCooperativa(w.a.id, () => Auditoria.findOne({ where: { entidad: 'producto', entidadId: String(garrafa.id), accion: 'editar' } }));
+    expect(audit).toMatchObject({ antesJson: { precio: '18500.00', activo: true }, despuesJson: { precio: '19900.00', activo: false } });
+
+    const ingreso = await admin.post(`/api/v1/tarifas/productos/${garrafa.id}/stock`).send({ cantidad: 25, motivo: 'Llegó el camión de YPF' });
+    expect(ingreso.body.data.stock).toBe(65);
+    expect((await admin.post(`/api/v1/tarifas/productos/${garrafa.id}/stock`).send({ cantidad: -70, motivo: 'Ajuste de inventario' })).status).toBe(400);
+    expect((await admin.post(`/api/v1/tarifas/productos/${hormigon.body.data.id}/stock`).send({ cantidad: 5, motivo: 'Sin control' })).status).toBe(409);
+    expect(await runInCooperativa(w.a.id, () => Auditoria.findOne({ where: { entidad: 'producto', accion: 'mover_stock' } }))).toMatchObject({ despuesJson: { cantidad: 25, stock: 65 } });
+
+    // Solo administración; otra cooperativa no los ve.
+    expect((await (await loginAs('facturacion@a.test')).post('/api/v1/tarifas/productos').send({ nombre: 'X', precio: '1' })).status).toBe(403);
+    expect((await (await loginAs('admin@b.test')).put(`/api/v1/tarifas/productos/${garrafa.id}`).send({ nombre: 'X', precio: '1', activo: true })).status).toBe(404);
+  });
+
   it('los parámetros de mora y vencimiento se guardan por cooperativa', async () => {
     const nuevos = { moraTasaDiaria: '0.15', diasVencimiento: 12, segundoVencimientoDias: 7, recargoSegundoVencimiento: '2', facturasParaCorte: 3 };
     const res = await admin.put('/api/v1/tarifas/parametros').send(nuevos);

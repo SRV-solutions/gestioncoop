@@ -16,6 +16,7 @@ const TITULOS: [RegExp, string][] = [
   [/^\/cooperativa/, 'Cooperativa'],
   [/^\/superadmin\/cooperativas\//, 'Precios, factura y ARCA'],
   [/^\/integridad/, 'Integridad de los datos'],
+  [/^\/banco-ortopedico/, 'Banco ortopédico'],
   [/^\/pagar\/resultado/, 'Resultado del pago'],
   [/^\/pagar/, 'Pagar una factura'],
   [/^\/pasarela/, 'Pago de prueba'],

@@ -2,19 +2,25 @@
 // medidor, cortarlo o reconectarlo, y darlo de baja. Cada cosa con su formulario chico.
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeftRight, Gauge, PlugZap, Power, X } from 'lucide-react';
+import { ArrowLeftRight, CalendarClock, Gauge, PlugZap, Power, X } from 'lucide-react';
 import {
   CATEGORIA_ETIQUETA,
   CATEGORIAS,
   formaDeCobro,
   formatMoney,
+  normalizarNumero,
   SERVICIO_ETIQUETA,
+  TIPO_PLAN_CUOTAS_ETIQUETA,
+  TIPOS_PLAN_CUOTAS,
   type BajaServicioInput,
   type CambioMedidorInput,
   type CambioServicioInput,
   type Categoria,
   type ConexionDetalle,
   type ConexionFicha,
+  type PlanCuotasDetalle,
+  type PlanCuotasInput,
+  type TipoPlanCuotas,
   type EstadoServicioInput,
   type ServicioDetalle,
   type TarifasResumen,
@@ -24,7 +30,7 @@ import { EstadoServicioBadge, SERVICIO_ICON } from '../../components/servicios';
 import { Button, Check, ErrorState, Field, FormAlert, SelectField, Skeleton } from '../../components/ui';
 import { CamposMedidor, erroresDe, Marco, MEDIDOR_VACIO, medidorParaEnviar, Pie } from './formularios';
 
-type Accion = 'cambiar' | 'medidor' | 'estado' | 'baja';
+type Accion = 'cambiar' | 'medidor' | 'cuotas' | 'estado' | 'baja';
 
 interface Props {
   conexion: ConexionDetalle;
@@ -44,6 +50,7 @@ export function GestionServicio({ conexion, servicio, alCerrar, alGuardar }: Pro
     ...(forma === 'plan' ? [{ accion: 'cambiar' as const, texto: 'Cambiar el plan', icon: ArrowLeftRight }] : []),
     ...(forma === 'medidor' ? [{ accion: 'cambiar' as const, texto: 'Cambiar la categoría', icon: ArrowLeftRight }] : []),
     ...(forma === 'medidor' ? [{ accion: 'medidor' as const, texto: colocado ? 'Cambiar el medidor' : 'Colocar medidor', icon: Gauge }] : []),
+    { accion: 'cuotas', texto: 'Cuotas en esta factura', icon: CalendarClock },
     { accion: 'estado', texto: servicio.estado === 'activo' ? 'Cortar o suspender' : 'Reconectar', icon: PlugZap },
     { accion: 'baja', texto: 'Dar de baja', icon: Power },
   ];
@@ -83,6 +90,8 @@ export function GestionServicio({ conexion, servicio, alCerrar, alGuardar }: Pro
         <Cambio servicio={servicio} tarifas={tarifas.data} alVolver={() => setAccion(null)} alGuardar={alGuardar} />
       ) : accion === 'medidor' ? (
         <CambioDeMedidor servicio={servicio} tieneColocado={colocado !== null} hoy={tarifas.data.hoy} alVolver={() => setAccion(null)} alGuardar={alGuardar} />
+      ) : accion === 'cuotas' ? (
+        <Cuotas conexion={conexion} servicio={servicio} hoy={tarifas.data.hoy} alVolver={() => setAccion(null)} alGuardar={alGuardar} />
       ) : accion === 'estado' ? (
         <CambioDeEstado servicio={servicio} alVolver={() => setAccion(null)} alGuardar={alGuardar} />
       ) : (
@@ -246,6 +255,83 @@ function Baja({ servicio, tieneColocado, hoy, alVolver, alGuardar }: FormProps &
         />
       )}
       <Pie guardando={pedido.isPending} texto="Dar de baja" alCancelar={alVolver} />
+    </Marco>
+  );
+}
+
+function Cuotas({ conexion, servicio, hoy, alVolver, alGuardar }: FormProps & { conexion: ConexionDetalle; hoy: string }) {
+  const vigentes = servicio.cuotas.filter((c) => c.canceladoEl === null);
+  const [cancelando, setCancelando] = useState<PlanCuotasDetalle | null>(null);
+  const [tipo, setTipo] = useState<TipoPlanCuotas>('venta');
+  const [descripcion, setDescripcion] = useState('');
+  const [importeTotal, setImporteTotal] = useState('');
+  const [cuotas, setCuotas] = useState('12');
+  const [primerMes, setPrimerMes] = useState(hoy.slice(0, 7));
+  const crear = usePedido((datos: PlanCuotasInput) => api.post<ConexionFicha>(`/padron/conexiones/${conexion.id}/cuotas`, datos), alGuardar);
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    crear.mutate({ servicioId: servicio.id, tipo, descripcion, importeTotal, cuotas: (Number(cuotas) || cuotas) as number, primerMes });
+  };
+  const porCuota = Number(normalizarNumero(importeTotal)) / Number(cuotas);
+
+  if (cancelando) return <CancelarPlan plan={cancelando} alVolver={() => setCancelando(null)} alGuardar={alGuardar} />;
+  return (
+    <div className="space-y-5">
+      {vigentes.length > 0 && (
+        <ul className="divide-y divide-linea rounded-xl border border-linea">
+          {vigentes.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-tinta">{c.descripcion}</p>
+                <p className="text-sm text-tinta-suave">
+                  {TIPO_PLAN_CUOTAS_ETIQUETA[c.tipo]} · {formatMoney(c.importeTotal)} en {c.cuotas} cuotas
+                  {c.cuotaDelMes && ` · este mes, la ${c.cuotaDelMes.numero}: ${formatMoney(c.cuotaDelMes.importe)}`}
+                </p>
+              </div>
+              <button type="button" onClick={() => setCancelando(c)} className="min-h-11 px-2 text-sm font-semibold text-marca-texto underline">
+                Cancelar
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Marco titulo={`Nuevo plan en la factura de ${SERVICIO_ETIQUETA[servicio.servicio].toLowerCase()}`} onSubmit={enviar}>
+        {(crear.general ?? crear.campos.servicioId) && <FormAlert>{crear.general ?? crear.campos.servicioId}</FormAlert>}
+        <SelectField label="Qué es" value={tipo} onChange={(e) => setTipo(e.target.value as TipoPlanCuotas)} error={crear.campos.tipo}>
+          {TIPOS_PLAN_CUOTAS.map((t) => (
+            <option key={t} value={t}>
+              {TIPO_PLAN_CUOTAS_ETIQUETA[t]}
+            </option>
+          ))}
+        </SelectField>
+        <Field label="Descripción" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} error={crear.campos.descripcion} hint="Así sale en la factura, por ejemplo: «Heladera Gafa» o «Aporte de capital»." />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Importe total ($)" inputMode="decimal" value={importeTotal} onChange={(e) => setImporteTotal(e.target.value)} error={crear.campos.importeTotal} />
+          <Field label="Cuotas" inputMode="numeric" value={cuotas} onChange={(e) => setCuotas(e.target.value)} error={crear.campos.cuotas} />
+          <Field label="Primer mes" type="month" value={primerMes} onChange={(e) => setPrimerMes(e.target.value)} error={crear.campos.primerMes} />
+        </div>
+        {Number.isFinite(porCuota) && porCuota > 0 && <p className="text-sm text-tinta-suave">Cada cuota: {formatMoney(porCuota.toFixed(2))} (la última ajusta los centavos). Va aparte del consumo.</p>}
+        <Pie guardando={crear.isPending} texto="Cargar el plan" alCancelar={alVolver} />
+      </Marco>
+    </div>
+  );
+}
+
+function CancelarPlan({ plan, alVolver, alGuardar }: { plan: PlanCuotasDetalle; alVolver: () => void; alGuardar: () => void }) {
+  const [motivo, setMotivo] = useState('');
+  const pedido = usePedido((datos: { motivo: string }) => api.post<ConexionFicha>(`/padron/cuotas/${plan.id}/cancelar`, datos), alGuardar);
+  return (
+    <Marco
+      titulo={`Cancelar «${plan.descripcion}»`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        pedido.mutate({ motivo });
+      }}
+    >
+      {pedido.general && <FormAlert>{pedido.general}</FormAlert>}
+      <p className="text-sm text-tinta-suave">No se cobran más cuotas desde la próxima facturación. Lo ya facturado queda.</p>
+      <Field label="Motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} error={pedido.campos.motivo} hint="Por ejemplo: «Pagó el saldo de contado»." />
+      <Pie guardando={pedido.isPending} texto="Cancelar el plan" alCancelar={alVolver} />
     </Marco>
   );
 }
