@@ -4,20 +4,24 @@ import { Router } from 'express';
 import { Op, QueryTypes } from 'sequelize';
 import {
   cambioEstadoSchema,
+  cantidadDe,
   corteSchema,
   ESTADOS_RECLAMO,
+  materialesReclamoSchema,
   normalizeText,
   notaReclamoSchema,
   prioridadSchema,
   reclamoOficinaSchema,
   reclamosQuerySchema,
+  referenciaReclamo,
   type EstadoReclamo,
   type PaginaReclamos,
 } from '../shared';
 import { sequelize } from '../db';
-import { Conexion, CorteProgramadoModel, Reclamo, ReclamoEvento, ReclamoFoto, Socio, Zona } from '../models';
+import { Conexion, CorteProgramadoModel, Producto, Reclamo, ReclamoEvento, ReclamoFoto, Socio, Zona } from '../models';
 import { writeAudit } from '../lib/audit';
-import { conflict, idParam, notFound, ok, parse } from '../lib/errors';
+import { moverStock } from '../lib/deposito';
+import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
 import { cambiarEstado, crearReclamo, detalleReclamo, filasReclamo, programarCorte, toCorte, toReclamoListado } from '../lib/reclamos';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
@@ -129,6 +133,50 @@ reclamosRouter.post('/:id/prioridad', quienAtiende, async (req, res) => {
       await writeAudit({ accion: 'priorizar_reclamo', entidad: 'reclamo', entidadId: reclamo.id, antes: { prioridad: antes }, despues: { prioridad }, transaction });
     });
   }
+  ok(res, await detalleReclamo(reclamo, false));
+});
+
+/**
+ * Materiales del depósito que se usaron en el reclamo: salen del stock y quedan como nota interna del
+ * reclamo (el socio no la ve). Solo productos con control de stock.
+ */
+reclamosRouter.post('/:id/materiales', quienAtiende, async (req, res) => {
+  const { items, nota } = parse(materialesReclamoSchema, req.body);
+  const reclamo = await Reclamo.findByPk(idParam(req));
+  if (!reclamo) throw notFound('No encontramos ese reclamo');
+  const usuarioId = req.auth!.userId;
+  const referencia = `Reclamo ${referenciaReclamo(reclamo.numero)}${nota ? `: ${nota}` : ''}`;
+
+  await sequelize.transaction(async (transaction) => {
+    const productos = await Producto.findAll({ where: { id: [...new Set(items.map((i) => i.productoId))] }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE });
+    const porId = new Map(productos.map((p) => [p.id, p]));
+    const errores: Record<string, string> = {};
+    const pedidoDe = new Map<number, number>();
+    items.forEach((i, n) => {
+      const p = porId.get(i.productoId);
+      if (!p) errores[`items.${n}.productoId`] = 'Elegí el material';
+      else if (p.stock === null) errores[`items.${n}.productoId`] = `${p.nombre} no lleva control de stock`;
+      else {
+        const pedido = (pedidoDe.get(p.id) ?? 0) + i.cantidad;
+        pedidoDe.set(p.id, pedido);
+        if (pedido > p.stock) errores[`items.${n}.cantidad`] = p.stock === 0 ? `No queda ${p.nombre}` : `Hay ${p.stock} ${p.unidad}`;
+      }
+    });
+    if (Object.keys(errores).length) throw badRequest('Revisá los datos marcados', errores);
+
+    const usados = items.map((i) => ({ producto: porId.get(i.productoId)!, cantidad: i.cantidad }));
+    for (const u of usados) await moverStock(u.producto, -u.cantidad, { tipo: 'consumo', referencia, reclamoId: reclamo.id, usuarioId }, transaction);
+    const lista = usados.map((u) => cantidadDe(u.cantidad, u.producto.unidad, u.producto.nombre)).join(', ');
+    await ReclamoEvento.create({ reclamoId: reclamo.id, nota: `Materiales: ${lista}${nota ? ` (${nota})` : ''}`.slice(0, 500), visibleSocio: false, usuarioId }, { transaction });
+    await writeAudit({
+      accion: 'usar_materiales',
+      entidad: 'reclamo',
+      entidadId: reclamo.id,
+      antes: null,
+      despues: { materiales: usados.map((u) => ({ productoId: u.producto.id, cantidad: u.cantidad })), nota },
+      transaction,
+    });
+  });
   ok(res, await detalleReclamo(reclamo, false));
 });
 

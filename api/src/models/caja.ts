@@ -43,15 +43,21 @@ Caja.init(
   { sequelize, tableName: 'cajas' },
 );
 
-/** Gas envasado y otros conceptos que se venden en el mostrador. */
+/** Gas envasado y otros conceptos que se venden en el mostrador, y los materiales del depósito. */
 export class Producto extends Model<InferAttributes<Producto>, InferCreationAttributes<Producto>> {
   declare id: CreationOptional<number>;
   declare cooperativaId: CreationOptional<number>;
   declare nombre: string;
   declare precio: string;
-  /** `null` = no lleva control de stock. */
+  /** `null` = no lleva control de stock. Se cambia solo con `moverStock` (lib/deposito.ts). */
   declare stock: CreationOptional<number | null>;
   declare activo: CreationOptional<boolean>;
+  /** `false` = material del depósito: no se vende en la caja. */
+  declare enMostrador: CreationOptional<boolean>;
+  declare unidad: CreationOptional<string>;
+  declare stockMinimo: CreationOptional<number | null>;
+  /** Último costo de compra, sin IVA. */
+  declare costo: CreationOptional<string | null>;
   declare creadoEl: CreationOptional<Date>;
   declare actualizadoEl: CreationOptional<Date>;
 }
@@ -64,6 +70,10 @@ Producto.init(
     precio: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
     stock: { type: DataTypes.INTEGER, allowNull: true },
     activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    enMostrador: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    unidad: { type: DataTypes.STRING(12), allowNull: false, defaultValue: 'u' },
+    stockMinimo: { type: DataTypes.INTEGER, allowNull: true },
+    costo: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
     creadoEl: DataTypes.DATE,
     actualizadoEl: DataTypes.DATE,
   },

@@ -20,6 +20,7 @@ import { integridadRouter } from './modules/integridad.routes';
 import { lecturasRouter } from './modules/lecturas.routes';
 import { mapaRouter, planoRouter } from './modules/mapa.routes';
 import { bancoOrtopedicoRouter } from './modules/banco-ortopedico.routes';
+import { depositoRouter } from './modules/deposito.routes';
 import { padronGestionRouter } from './modules/padron-gestion.routes';
 import { padronRouter } from './modules/padron.routes';
 import { notificacionesPagoRouter, publicoRouter } from './modules/publico.routes';
@@ -66,6 +67,7 @@ export function createApp() {
   api.use('/padron', padronRouter);
   api.use('/padron', padronGestionRouter);
   api.use('/banco-ortopedico', bancoOrtopedicoRouter);
+  api.use('/deposito', depositoRouter);
   api.use('/mapa', mapaRouter);
   api.use('/plano', planoRouter);
   api.use('/tarifas', tarifasRouter);

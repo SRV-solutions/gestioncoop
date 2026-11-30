@@ -4,6 +4,7 @@ export * from './constants';
 export * from './servicios';
 export * from './cuotas';
 export * from './banco-ortopedico';
+export * from './deposito';
 export * from './format';
 export * from './types';
 export * from './schemas';

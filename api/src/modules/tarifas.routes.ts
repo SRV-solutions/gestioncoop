@@ -25,6 +25,7 @@ import { sequelize } from '../db';
 import { Concepto, Cooperativa, CuadroTarifario, Escalon, Plan, Producto, ServicioConexionModel } from '../models';
 import { writeAudit } from '../lib/audit';
 import { clearCooperativaCache } from '../lib/cooperativas';
+import { moverStock, productoDetalle, stockInicial } from '../lib/deposito';
 import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
 import { ultimoDiaFacturado } from '../lib/facturacion';
 import { cargarConceptos, cargarCuadros, cargarParametros, hoy, parametrosDe, toConcepto, toCuadro } from '../lib/tarifas';
@@ -252,9 +253,9 @@ tarifasRouter.put('/planes/:id', soloAdmin, async (req, res) => {
 
 /* ───────────────────────── Productos de mostrador ───────────────────────── */
 
-const productoDetalle = (p: Producto): ProductoDetalle => ({ id: p.id, nombre: p.nombre, precio: Number(p.precio).toFixed(2), stock: p.stock ?? null, activo: p.activo });
+/** Los que se venden en la caja. Los materiales del depósito se ven en /deposito. */
 async function listarProductos(): Promise<ProductoDetalle[]> {
-  return (await Producto.findAll({ order: [['activo', 'DESC'], ['nombre', 'ASC']] })).map(productoDetalle);
+  return (await Producto.findAll({ where: { enMostrador: true }, order: [['activo', 'DESC'], ['nombre', 'ASC']] })).map(productoDetalle);
 }
 async function productoDeLaRuta(req: Parameters<typeof idParam>[0]): Promise<Producto> {
   const producto = await Producto.findByPk(idParam(req));
@@ -266,23 +267,25 @@ tarifasRouter.post('/productos', soloAdmin, async (req, res) => {
   const input = parse(productoNuevoSchema, req.body);
   const producto = await sequelize.transaction(async (transaction) => {
     const creado = await Producto.create(input, { transaction });
+    await stockInicial(creado, req.auth!.userId, transaction);
     await writeAudit({ accion: 'crear', entidad: 'producto', entidadId: creado.id, antes: null, despues: input, transaction });
     return creado;
   });
   ok(res, productoDetalle(await producto.reload()), 201);
 });
 
-/** Nombre, precio y si se vende. El precio nuevo rige desde el próximo cobro. */
+/** Nombre, precio, si se vende y los datos del depósito. El precio nuevo rige desde el próximo cobro. */
 tarifasRouter.put('/productos/:id', soloAdmin, async (req, res) => {
   const producto = await productoDeLaRuta(req);
   const input = parse(productoCambioSchema, req.body);
+  if (input.stockMinimo != null && producto.stock === null) throw badRequest('Revisá los datos marcados', { stockMinimo: 'Sin control de stock no lleva mínimo' });
   const actual = productoDetalle(producto);
-  const claves = (['nombre', 'precio', 'activo'] as const).filter((k) => actual[k] !== input[k]);
+  const claves = (['nombre', 'precio', 'activo', 'enMostrador', 'unidad', 'stockMinimo'] as const).filter((k) => input[k] !== undefined && actual[k] !== input[k]);
   if (claves.length) {
+    const despues = Object.fromEntries(claves.map((k) => [k, input[k]]));
     await sequelize.transaction(async (transaction) => {
-      await producto.update(input, { transaction });
+      await producto.update(despues, { transaction });
       const antes = Object.fromEntries(claves.map((k) => [k, actual[k]]));
-      const despues = Object.fromEntries(claves.map((k) => [k, input[k]]));
       await writeAudit({ accion: 'editar', entidad: 'producto', entidadId: producto.id, antes, despues, transaction });
     });
   }
@@ -299,7 +302,7 @@ tarifasRouter.post('/productos/:id/stock', soloAdmin, async (req, res) => {
     if (p.stock === null) throw conflict('Ese producto no lleva control de stock');
     const stock = p.stock + cantidad;
     if (stock < 0) throw badRequest('Revisá los datos marcados', { cantidad: `Hay ${p.stock}: no pueden salir ${-cantidad}` });
-    await p.update({ stock }, { transaction });
+    await moverStock(p, cantidad, { tipo: 'ajuste', referencia: motivo, usuarioId: req.auth!.userId }, transaction);
     await writeAudit({ accion: 'mover_stock', entidad: 'producto', entidadId: p.id, antes: { stock: p.stock - cantidad }, despues: { cantidad, stock, motivo }, transaction });
     return p;
   });

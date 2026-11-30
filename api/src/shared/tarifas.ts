@@ -316,7 +316,7 @@ export const fechaSchema = z
   }, 'Esa fecha no existe');
 
 /** Número no negativo escrito como texto o número, con hasta `decimales` decimales. Devuelve texto. */
-function decimalSchema(decimales: number, mensaje = 'Escribí un número') {
+export function decimalSchema(decimales: number, mensaje = 'Escribí un número') {
   const forma = new RegExp(`^\\d{1,9}(\\.\\d{1,${decimales}})?$`);
   return z.preprocess(
     (v) => (typeof v === 'number' ? String(v) : typeof v === 'string' ? normalizarNumero(v) : v),
@@ -448,19 +448,44 @@ export interface ProductoDetalle {
   /** `null` = no lleva control de stock (el hormigón, un derecho de conexión). */
   stock: number | null;
   activo: boolean;
+  /** `false` = material del depósito: no se vende en la caja. */
+  enMostrador: boolean;
+  /** «u» (por unidad), «m», «kg»… */
+  unidad: string;
+  /** Con cuánto avisa que hay que reponer; `null` = no avisa. */
+  stockMinimo: number | null;
+  /** Último costo de compra, sin IVA. */
+  costo: string | null;
+  bajoMinimo: boolean;
 }
 
 const nombreProducto = z.string({ error: 'Escribí el nombre' }).trim().min(2, 'Escribí el nombre').max(80, 'Es demasiado largo');
 
-export const productoNuevoSchema = z.object({
-  nombre: nombreProducto,
-  precio: decimalSchema(2, 'Escribí el precio'),
-  /** Con cuántos arranca; `null` = no lleva control de stock. */
-  stock: z.int({ error: 'Escribí un número entero' }).min(0, 'No puede ser negativo').max(1_000_000).nullable().default(null),
-});
+const unidadSchema = z.string({ error: 'Escribí la unidad' }).trim().min(1, 'Escribí la unidad').max(12, 'Es demasiado largo');
+const stockMinimoSchema = z.int({ error: 'Escribí un número entero' }).min(0, 'No puede ser negativo').max(1_000_000).nullable();
+
+export const productoNuevoSchema = z
+  .object({
+    nombre: nombreProducto,
+    precio: decimalSchema(2, 'Escribí el precio'),
+    /** Con cuántos arranca; `null` = no lleva control de stock. */
+    stock: z.int({ error: 'Escribí un número entero' }).min(0, 'No puede ser negativo').max(1_000_000).nullable().default(null),
+    enMostrador: z.boolean().default(true),
+    unidad: unidadSchema.default('u'),
+    stockMinimo: stockMinimoSchema.default(null),
+  })
+  .refine((p) => p.stock !== null || p.stockMinimo === null, { path: ['stockMinimo'], message: 'Sin control de stock no lleva mínimo' });
 export type ProductoNuevoInput = z.input<typeof productoNuevoSchema>;
 
-export const productoCambioSchema = z.object({ nombre: nombreProducto, precio: decimalSchema(2, 'Escribí el precio'), activo: z.boolean() });
+/** Lo que no viene queda como está. */
+export const productoCambioSchema = z.object({
+  nombre: nombreProducto,
+  precio: decimalSchema(2, 'Escribí el precio'),
+  activo: z.boolean(),
+  enMostrador: z.boolean().optional(),
+  unidad: unidadSchema.optional(),
+  stockMinimo: stockMinimoSchema.optional(),
+});
 export type ProductoCambioInput = z.input<typeof productoCambioSchema>;
 
 /** Ingreso de mercadería (cantidad positiva) o ajuste de inventario (negativa). */

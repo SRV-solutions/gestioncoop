@@ -174,6 +174,7 @@ La pantalla **Tarifas** (administración, gerencia y facturación; solo administ
 - **Mostrador:** los productos que se venden en la caja con recibo (garrafas, hormigón, materiales, un derecho de
   conexión): precio con IVA incluido, si se venden y, en los que lo llevan, el stock. «Stock» registra el ingreso de
   mercadería o un ajuste de inventario (nunca queda negativo). La caja descuenta lo vendido y lo devuelve si se anula.
+  Los materiales que no se venden, las compras y el historial de cada movimiento están en Depósito.
 - **Simulador:** arma una factura con las tarifas cargadas, sin guardar nada.
 
 El motor (`api/src/motor/calcular.ts`) es una función pura: `calcularFactura(entrada)` devuelve los renglones, los
@@ -387,6 +388,25 @@ elemento. Un elemento está prestado a una sola persona a la vez (lo controla la
 Arriba avisa cuántos préstamos pasaron la fecha prevista. No se factura: si la cooperativa cobra el préstamo, va como
 un producto de mostrador o un plan en cuotas.
 
+## Depósito
+
+Página **Depósito** (administración carga; gerencia mira), con tres pestañas:
+
+- **Stock:** los materiales que usan las cuadrillas (cables, medidores, fusibles) y los productos que se venden en la
+  caja, cada uno con su unidad («u», «m», «kg»…), el mínimo con el que avisa «Reponer» y el último costo de compra.
+  Un material no aparece en la caja; al editarlo se puede marcar que se vende, con su precio. «Movimientos» muestra el
+  historial: alta, compras, ventas en la caja, ventas anuladas, ajustes y lo usado en reclamos, con quién lo hizo y lo
+  que quedó. «Ajustar» es para un recuento o una rotura.
+- **Compras:** cada factura o remito de un proveedor, con sus renglones (cantidad y costo unitario sin IVA) y el IVA
+  de la factura. Suma al stock, deja el último costo de cada producto y no se edita: un error se corrige con un ajuste.
+- **Proveedores:** razón social, CUIT (se valida y no se repite), condición frente al IVA y contacto. Uno dado de baja
+  no se elige en una compra nueva.
+
+Todo cambio de stock pasa por `moverStock` (`api/src/lib/deposito.ts`), que deja el movimiento con el stock que quedó
+(tabla `movimientos_stock`; la base no deja que quede negativo). Los productos que ya tenían stock arrancaron su
+historial con un movimiento «inicial» al migrar. Pendiente: pedidos de compra a proveedores, cuentas a pagar y su
+pago, y llevar las compras al libro IVA compras (fase 4, contabilidad).
+
 ## Portal del socio
 
 Pensado para el celular y para gente mayor (letra de 18 px, botones grandes, barra de 4 ítems, dos niveles como mucho):
@@ -430,6 +450,9 @@ que sigue debiendo (SPEC 6.6.1). También se paga **con el QR de la factura de p
 - **La oficina** (Reclamos: administración atiende, gerencia mira) toma reclamos por teléfono, ve lo urgente y lo más
   viejo primero, asigna la cuadrilla, lo marca en curso y lo resuelve contando qué se hizo. Cada paso queda en el
   historial y le llega un aviso al socio. Notas internas, que el socio no ve.
+- **Materiales usados:** desde el reclamo (abierto o resuelto), lo que la cuadrilla sacó del depósito: sale del stock
+  (no se puede usar más de lo que hay) y queda como nota interna, por ejemplo «Materiales: 450 m de Cable
+  preensamblado 2x16 (Bajada nueva)».
 - **Cortes programados:** por zona o en toda la localidad, con día, horario y motivo. Al cargarlo se avisa por email a
   los socios de la zona con ese servicio, y aparece en el inicio de su app. Se puede cancelar.
 - Simulados: los avisos quedan en la tabla `notificaciones` (no se envían). Las cuadrillas son una lista de ejemplo.

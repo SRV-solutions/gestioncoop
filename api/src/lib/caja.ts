@@ -23,6 +23,7 @@ import { sequelize } from '../db';
 import { Caja, Comprobante, Conexion, Cooperativa, Pago, PagoAplicacion, PagoItem, Producto, Socio, Usuario } from '../models';
 import { writeAudit } from './audit';
 import { runUnscoped } from './context';
+import { moverStock } from './deposito';
 import { badRequest, conflict, notFound } from './errors';
 import { reservarNumeros } from './facturacion';
 import { sellarPagos } from './integridad';
@@ -164,7 +165,7 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
       const productoPorId = new Map(productos.map((p) => [p.id, p]));
       const items = input.items.map((i) => {
         const p = productoPorId.get(i.productoId);
-        if (!p || !p.activo) throw conflict('Uno de los productos ya no está a la venta');
+        if (!p || !p.activo || !p.enMostrador) throw conflict('Uno de los productos ya no está a la venta');
         if (p.stock !== null && p.stock < i.cantidad) throw conflict(p.stock === 0 ? `No queda stock de ${p.nombre}` : `De ${p.nombre} quedan ${p.stock}, no ${i.cantidad}`);
         const importe = new Decimal(p.precio).mul(i.cantidad);
         total = total.plus(importe);
@@ -213,7 +214,7 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
         await a.factura.update({ saldo: dinero(a.saldoDespues), estado: a.saldoDespues.isZero() ? 'pagado' : 'emitido' }, { transaction });
       }
       for (const i of items) {
-        if (i.producto.stock !== null) await i.producto.update({ stock: i.producto.stock - i.cantidad }, { transaction });
+        await moverStock(i.producto, -i.cantidad, { tipo: 'venta', referencia: `Recibo ${referenciaRecibo(pago)}`, pagoId: pago.id, usuarioId }, transaction);
       }
       await writeAudit({
         accion: 'cobrar',
@@ -267,7 +268,7 @@ export async function anularCobro(id: number, motivo: string, usuarioId: number)
     for (const i of items) {
       if (i.productoId == null) continue;
       const producto = await Producto.findByPk(i.productoId, { transaction, lock: transaction.LOCK.UPDATE });
-      if (producto && producto.stock !== null) await producto.update({ stock: producto.stock + i.cantidad }, { transaction });
+      if (producto) await moverStock(producto, i.cantidad, { tipo: 'anulacion', referencia: `Anulación del recibo ${referenciaRecibo(pago)}: ${motivo}`, pagoId: pago.id, usuarioId }, transaction);
     }
 
     await pago.update({ estado: 'anulado', anuladoEl: new Date(), anuladoPor: usuarioId, motivoAnulacion: motivo }, { transaction });

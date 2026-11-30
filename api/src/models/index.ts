@@ -1,6 +1,7 @@
 import { scopeByCooperativa } from '../lib/tenant';
 import { Caja, Pago, PagoAplicacion, PagoItem, Producto } from './caja';
 import { Auditoria, ComisionSrv, CooperativaImagen, Usuario } from './core';
+import { Compra, CompraRenglon, MovimientoStockModel, Proveedor } from './deposito';
 import {
   BeneficiarioSepelio,
   Conexion,
@@ -27,6 +28,7 @@ export * from './tarifas';
 export * from './lecturas';
 export * from './facturacion';
 export * from './caja';
+export * from './deposito';
 export * from './portal';
 export * from './tablero';
 export * from './seguridad';
@@ -61,6 +63,10 @@ export const SCOPED_MODELS = [
   Notificacion,
   Caja,
   Producto,
+  Proveedor,
+  Compra,
+  CompraRenglon,
+  MovimientoStockModel,
   Pago,
   PagoAplicacion,
   PagoItem,

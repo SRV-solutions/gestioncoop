@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Accessibility,
+  Boxes,
   Banknote,
   BookUser,
   Building2,
@@ -46,6 +47,7 @@ const NAV: NavItem[] = [
   { roles: ['cajero', 'admin', 'gerencia'], to: '/caja', label: 'Caja', icon: Banknote },
   { roles: ['cajero', 'facturacion', 'admin', 'gerencia'], to: '/banco-ortopedico', label: 'Banco ortopédico', icon: Accessibility },
   { roles: ['admin', 'gerencia'], to: '/reclamos', label: 'Reclamos', icon: MessageSquareWarning },
+  { roles: ['admin', 'gerencia'], to: '/deposito', label: 'Depósito', icon: Boxes },
   { roles: ['gerencia', 'admin', 'facturacion'], to: '/informes', label: 'Informes', icon: ChartColumn },
   { roles: ['admin'], to: '/admin/usuarios', label: 'Usuarios', icon: Users },
   { roles: ['admin', 'gerencia'], to: '/integridad', label: 'Integridad', icon: ShieldCheck },

@@ -184,7 +184,7 @@ cajaRouter.get('/socios/:id', async (req, res) => {
 });
 
 cajaRouter.get('/productos', async (_req, res) => {
-  const productos = await Producto.findAll({ where: { activo: true }, order: [['nombre', 'ASC']] });
+  const productos = await Producto.findAll({ where: { activo: true, enMostrador: true }, order: [['nombre', 'ASC']] });
   const body: ProductoVenta[] = productos.map((p) => ({ id: p.id, nombre: p.nombre, precio: Number(p.precio).toFixed(2), stock: p.stock }));
   ok(res, body);
 });

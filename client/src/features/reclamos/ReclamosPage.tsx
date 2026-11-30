@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, CircleCheck, MapPin, MessageSquarePlus, MessageSquareWarning, Phone, Plus, PowerOff, Search, UserRound, Wrench } from 'lucide-react';
+import { Camera, CircleCheck, MapPin, MessageSquarePlus, MessageSquareWarning, PackageMinus, Phone, Plus, PowerOff, Search, Trash2, UserRound, Wrench } from 'lucide-react';
 import {
   CUADRILLAS,
   ESTADO_RECLAMO_ETIQUETA,
@@ -17,6 +17,8 @@ import {
   SERVICIOS_RECLAMO,
   TIPOS_RECLAMO,
   type CorteProgramado,
+  type Deposito,
+  type MaterialesReclamoInput,
   type EstadoReclamo,
   type PadronResumen,
   type Page,
@@ -267,7 +269,7 @@ function ReclamoModal({ id, atiende, onClose }: { id: number; atiende: boolean; 
   const qc = useQueryClient();
   const consulta = useQuery({ queryKey: ['reclamo', id], queryFn: () => api.get<ReclamoDetalle>(`/reclamos/${id}`) });
   const r = consulta.data;
-  const [accion, setAccion] = useState<'asignar' | 'resolver' | 'nota' | null>(null);
+  const [accion, setAccion] = useState<'asignar' | 'resolver' | 'nota' | 'materiales' | null>(null);
   const [cuadrilla, setCuadrilla] = useState('');
   const [texto, setTexto] = useState('');
   const [visible, setVisible] = useState(true);
@@ -306,6 +308,9 @@ function ReclamoModal({ id, atiende, onClose }: { id: number; atiende: boolean; 
             <Button variant="ghost" icon={MessageSquarePlus} className="mr-auto" onClick={() => abrir('nota')}>
               Agregar una nota
             </Button>
+            <Button variant="ghost" icon={PackageMinus} onClick={() => abrir('materiales')}>
+              Materiales usados
+            </Button>
             {r.estado === 'nuevo' && <Button onClick={() => abrir('asignar')}>Asignar una cuadrilla</Button>}
             {r.estado === 'asignado' && (
               <>
@@ -325,9 +330,16 @@ function ReclamoModal({ id, atiende, onClose }: { id: number; atiende: boolean; 
           </>
         ) : (
           accion === null && (
-            <Button variant="secondary" onClick={onClose}>
-              Cerrar
-            </Button>
+            <>
+              {r && atiende && (
+                <Button variant="ghost" icon={PackageMinus} className="mr-auto" onClick={() => abrir('materiales')}>
+                  Materiales usados
+                </Button>
+              )}
+              <Button variant="secondary" onClick={onClose}>
+                Cerrar
+              </Button>
+            </>
           )
         )
       }
@@ -426,7 +438,8 @@ function ReclamoModal({ id, atiende, onClose }: { id: number; atiende: boolean; 
           </ol>
           {r.resueltoEl && <p className="text-sm text-tinta-suave">Resuelto en {duracion(r.creadoEl, r.resueltoEl)}.</p>}
 
-          {accion && (
+          {accion === 'materiales' && <MaterialesUsados reclamoId={id} alCancelar={() => setAccion(null)} alGuardar={actualizar} />}
+          {accion && accion !== 'materiales' && (
             <form
               className="space-y-3 rounded-2xl border border-linea p-4"
               onSubmit={(e: FormEvent) => {
@@ -480,6 +493,91 @@ function ReclamoModal({ id, atiende, onClose }: { id: number; atiende: boolean; 
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Lo que la cuadrilla sacó del depósito para este reclamo: sale del stock y queda como nota interna. */
+function MaterialesUsados({ reclamoId, alCancelar, alGuardar }: { reclamoId: number; alCancelar: () => void; alGuardar: (r: ReclamoDetalle) => void }) {
+  const qc = useQueryClient();
+  const deposito = useQuery({ queryKey: ['deposito'], queryFn: () => api.get<Deposito>('/deposito') });
+  const materiales = (deposito.data?.productos ?? []).filter((p) => p.activo && p.stock !== null);
+  const [items, setItems] = useState([{ productoId: '', cantidad: '' }]);
+  const [nota, setNota] = useState('');
+  const usar = useMutation({
+    mutationFn: (datos: MaterialesReclamoInput) => api.post<ReclamoDetalle>(`/reclamos/${reclamoId}/materiales`, datos),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['deposito'] });
+      alGuardar(r);
+    },
+  });
+  const campos = usar.error instanceof ApiError ? (usar.error.fields ?? {}) : {};
+  const cambiar = (i: number, cambio: Partial<(typeof items)[number]>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...cambio } : x)));
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    usar.mutate({
+      items: items.map((x) => ({ productoId: Number(x.productoId) || (x.productoId as unknown as number), cantidad: Number(x.cantidad) || (x.cantidad as unknown as number) })),
+      nota,
+    });
+  };
+  return (
+    <form noValidate className="space-y-3 rounded-2xl border border-linea p-4" onSubmit={enviar}>
+      <p className="font-semibold text-tinta">Materiales usados</p>
+      {deposito.isPending ? (
+        <Skeleton className="h-12" />
+      ) : materiales.length === 0 ? (
+        <p className="text-sm text-tinta-suave">No hay materiales con stock cargados. Se cargan en Depósito.</p>
+      ) : (
+        <>
+          {campos.items && <p className="text-sm font-medium text-peligro">{campos.items}</p>}
+          {items.map((x, i) => {
+            const m = materiales.find((p) => String(p.id) === x.productoId);
+            return (
+              <div key={i} className="grid items-start gap-3 sm:grid-cols-[1fr_8rem_auto]">
+                <SelectField label={`Material ${i + 1}`} value={x.productoId} onChange={(e) => cambiar(i, { productoId: e.target.value })} error={campos[`items.${i}.productoId`]}>
+                  <option value="">Elegí…</option>
+                  {materiales.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nombre} (hay {p.stock}
+                      {p.unidad === 'u' ? '' : ` ${p.unidad}`})
+                    </option>
+                  ))}
+                </SelectField>
+                <Field
+                  label={m && m.unidad !== 'u' ? `Cantidad (${m.unidad})` : 'Cantidad'}
+                  inputMode="numeric"
+                  value={x.cantidad}
+                  onChange={(e) => cambiar(i, { cantidad: e.target.value })}
+                  error={campos[`items.${i}.cantidad`]}
+                />
+                <div className="flex sm:pt-7">
+                  {items.length > 1 && (
+                    <Button variant="ghost" icon={Trash2} aria-label={`Quitar el material ${i + 1}`} onClick={() => setItems((xs) => xs.filter((_, j) => j !== i))}>
+                      <span className="sm:sr-only">Quitar</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <Button variant="secondary" icon={Plus} onClick={() => setItems((xs) => [...xs, { productoId: '', cantidad: '' }])}>
+            Otro material
+          </Button>
+          <Field label="Nota (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} error={campos.nota} hint="Por ejemplo: «Bajada nueva»." />
+          <p className="text-sm text-tinta-suave">Sale del stock del depósito y queda en el historial del reclamo (el socio no lo ve).</p>
+        </>
+      )}
+      {usar.error && !Object.keys(campos).length && <FormAlert>{errorMessage(usar.error)}</FormAlert>}
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={alCancelar}>
+          Volver
+        </Button>
+        {materiales.length > 0 && (
+          <Button type="submit" loading={usar.isPending}>
+            Descontar del depósito
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }
 

@@ -55,7 +55,7 @@ export function Mostrador({ datos, puedeEditar, alCambiar }: Props) {
                   {edicion.que === 'editar' ? (
                     <ProductoCambio producto={p} alCancelar={() => setEdicion(null)} alGuardar={listo} />
                   ) : (
-                    <MovimientoStock producto={p} alCancelar={() => setEdicion(null)} alGuardar={listo} />
+                    <AjusteStock producto={p} alCancelar={() => setEdicion(null)} alGuardar={listo} />
                   )}
                 </li>
               ) : (
@@ -85,7 +85,10 @@ export function Mostrador({ datos, puedeEditar, alCambiar }: Props) {
           </ul>
         )}
       </Card>
-      <p className="text-sm text-tinta-suave">El precio va con el IVA incluido. Un precio nuevo rige desde el próximo cobro.</p>
+      <p className="text-sm text-tinta-suave">
+        El precio va con el IVA incluido. Un precio nuevo rige desde el próximo cobro. Las compras a proveedores, los materiales que no se venden y el
+        historial de cada movimiento están en Depósito.
+      </p>
     </section>
   );
 }
@@ -140,7 +143,8 @@ function ProductoCambio({ producto, alCancelar, alGuardar }: { producto: Product
   );
 }
 
-function MovimientoStock({ producto, alCancelar, alGuardar }: { producto: ProductoDetalle; alCancelar: () => void; alGuardar: () => void }) {
+/** Ingreso de mercadería o ajuste de inventario a mano (las compras se cargan en Depósito). */
+export function AjusteStock({ producto, alCancelar, alGuardar }: { producto: ProductoDetalle; alCancelar: () => void; alGuardar: () => void }) {
   const [sentido, setSentido] = useState<'entra' | 'sale'>('entra');
   const [cantidad, setCantidad] = useState('');
   const [motivo, setMotivo] = useState('');
@@ -152,7 +156,7 @@ function MovimientoStock({ producto, alCancelar, alGuardar }: { producto: Produc
     pedido.mutate({ cantidad: (Number.isInteger(n) ? (sentido === 'entra' ? n : -n) : cantidad) as number, motivo });
   };
   return (
-    <Marco titulo={`Stock de «${producto.nombre}»: ${formatNumber(producto.stock ?? 0)}`} onSubmit={enviar}>
+    <Marco titulo={`Stock de «${producto.nombre}»: ${formatNumber(producto.stock ?? 0)}${producto.unidad === 'u' ? '' : ` ${producto.unidad}`}`} onSubmit={enviar}>
       {general && <FormAlert>{general}</FormAlert>}
       <div role="group" aria-label="Movimiento" className="flex flex-wrap gap-2">
         <Button variant={sentido === 'entra' ? 'primary' : 'secondary'} onClick={() => setSentido('entra')}>
