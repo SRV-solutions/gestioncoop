@@ -1,13 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Banknote, HeartHandshake, Mail, Phone, X } from 'lucide-react';
-import { CONDICION_IVA_ETIQUETA, formatCuit, formatDate, formatNumber, type SocioDetalle } from '@shared';
+import { Banknote, Mail, Pencil, Phone, Plus, X } from 'lucide-react';
+import { CONDICION_IVA_ETIQUETA, formatCuit, formatNumber, type SocioDetalle } from '@shared';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { Badge, ErrorState, Skeleton } from '../../components/ui';
+import { Badge, Button, ErrorState, Skeleton } from '../../components/ui';
 import { ConexionCard } from './ConexionCard';
+import { ConexionForm, SocioForm } from './formularios';
+import { GestionServicio } from './GestionServicio';
+import { Adherentes, BajaSocio, CambioTitular } from './SocioAcciones';
+import { SumarServicio } from './SumarServicio';
 
 /** Ficha del socio: panel que entra desde la derecha, sin sacar a la persona de la lista. */
 export function SocioFicha({ id, onClose }: { id: number; onClose: () => void }) {
@@ -15,6 +19,18 @@ export function SocioFicha({ id, onClose }: { id: number; onClose: () => void })
   const cerrar = useRef<HTMLButtonElement>(null);
   const { hasRole } = useAuth();
   const puedeCobrar = hasRole('cajero') || hasRole('admin') || hasRole('superadmin');
+  const puedeEditar = hasRole('admin') || hasRole('facturacion');
+  /** Lo que se está editando: un solo formulario abierto a la vez. */
+  type Edicion = { que: 'socio' } | { que: 'conexion-nueva' } | { que: 'conexion'; id: number } | { que: 'servicio'; id: number } | { que: 'gestion'; id: number; servicioId: number } | { que: 'titular'; id: number };
+  const [edicion, setEdicion] = useState<Edicion | null>(null);
+  const editando = (que: Edicion['que'], conexionId?: number) => edicion?.que === que && (!('id' in edicion) || edicion.id === conexionId);
+  const qc = useQueryClient();
+  const alGuardar = () => {
+    setEdicion(null);
+    void qc.invalidateQueries({ queryKey: ['socio', id] });
+    void qc.invalidateQueries({ queryKey: ['padron-resumen'] });
+    void qc.invalidateQueries({ queryKey: ['padron-socios'] });
+  };
 
   // Escape cierra; el foco entra al panel para que el teclado y el lector de pantalla lo sigan.
   // onClose va por referencia: así el foco se mueve una sola vez por ficha, no en cada redibujo de la lista.
@@ -79,7 +95,10 @@ export function SocioFicha({ id, onClose }: { id: number; onClose: () => void })
           ) : query.isError ? (
             <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
           ) : (
-            s && (
+            s &&
+            (editando('socio') ? (
+              <SocioForm socio={s} titulo="Datos del socio" alGuardar={alGuardar} alCancelar={() => setEdicion(null)} />
+            ) : (
               <>
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
                   <p className="flex items-center gap-2 text-tinta">
@@ -101,39 +120,62 @@ export function SocioFicha({ id, onClose }: { id: number; onClose: () => void })
                   )}
                 </div>
 
+                {puedeEditar && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="secondary" icon={Pencil} onClick={() => setEdicion({ que: 'socio' })}>
+                      Editar datos
+                    </Button>
+                    {s.estado === 'activo' && (
+                      <Button variant="secondary" icon={Plus} onClick={() => setEdicion({ que: 'conexion-nueva' })}>
+                        Nueva conexión
+                      </Button>
+                    )}
+                    {s.estado === 'activo' && s.conexiones.every((c) => c.servicios.every((x) => x.estado === 'baja')) && <BajaSocio socio={s} alGuardar={alGuardar} />}
+                  </div>
+                )}
+
                 <section aria-labelledby="ficha-conexiones" className="space-y-3">
                   <h3 id="ficha-conexiones" className="text-sm font-semibold uppercase tracking-wide text-tinta-suave">
-                    {s.conexiones.length === 1 ? 'Conexión' : `${s.conexiones.length} conexiones`}
+                    {s.conexiones.length === 0 ? 'Sin conexiones' : s.conexiones.length === 1 ? 'Conexión' : `${s.conexiones.length} conexiones`}
                   </h3>
-                  {s.conexiones.map((c) => (
-                    <ConexionCard key={c.id} conexion={c} />
-                  ))}
+                  {editando('conexion-nueva') && (
+                    <div className="rounded-2xl border border-linea bg-superficie px-4 py-4">
+                      <ConexionForm socioId={s.id} titulo="Nueva conexión" alGuardar={alGuardar} alCancelar={() => setEdicion(null)} />
+                    </div>
+                  )}
+                  {s.conexiones.map((c) =>
+                    edicion?.que === 'gestion' && edicion.id === c.id ? (
+                      <GestionServicio
+                        key={c.id}
+                        conexion={c}
+                        servicio={c.servicios.find((x) => x.id === edicion.servicioId)!}
+                        alCerrar={() => setEdicion(null)}
+                        alGuardar={alGuardar}
+                      />
+                    ) : editando('titular', c.id) ? (
+                      <CambioTitular key={c.id} conexion={c} socioActual={s.id} alCerrar={() => setEdicion(null)} alGuardar={alGuardar} />
+                    ) : editando('servicio', c.id) ? (
+                      <SumarServicio key={c.id} conexion={c} alCerrar={() => setEdicion(null)} alSumar={alGuardar} />
+                    ) : editando('conexion', c.id) ? (
+                      <div key={c.id} className="rounded-2xl border border-linea bg-superficie px-4 py-4">
+                        <ConexionForm socioId={s.id} conexion={c} titulo={`Domicilio de la conexión ${c.numero}`} alGuardar={alGuardar} alCancelar={() => setEdicion(null)} />
+                      </div>
+                    ) : (
+                      <ConexionCard
+                        key={c.id}
+                        conexion={c}
+                        alSumarServicio={puedeEditar ? () => setEdicion({ que: 'servicio', id: c.id }) : undefined}
+                        alEditar={puedeEditar ? () => setEdicion({ que: 'conexion', id: c.id }) : undefined}
+                        alGestionar={puedeEditar ? (servicioId) => setEdicion({ que: 'gestion', id: c.id, servicioId }) : undefined}
+                        alCambiarTitular={puedeEditar ? () => setEdicion({ que: 'titular', id: c.id }) : undefined}
+                      />
+                    ),
+                  )}
                 </section>
 
-                {s.beneficiarios.length > 0 && (
-                  <section aria-labelledby="ficha-sepelio" className="space-y-3">
-                    <h3 id="ficha-sepelio" className="text-sm font-semibold uppercase tracking-wide text-tinta-suave">
-                      Sepelio · {s.beneficiarios.length} {s.beneficiarios.length === 1 ? 'adherente' : 'adherentes'}
-                    </h3>
-                    <ul className="divide-y divide-linea rounded-2xl border border-linea bg-superficie px-4">
-                      {s.beneficiarios.map((b) => (
-                        <li key={b.id} className="flex items-center gap-3 py-3">
-                          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-marca-tenue text-marca-texto">
-                            <HeartHandshake className="size-[1.1rem]" aria-hidden />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-tinta">{b.nombre}</p>
-                            <p className="text-sm text-tinta-suave">
-                              {b.parentesco} · DNI <span className="tabular-nums">{formatNumber(b.nroDoc)}</span> · Desde el {formatDate(b.altaEl)}
-                            </p>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
+                <Adherentes socio={s} puedeEditar={puedeEditar} alGuardar={alGuardar} />
               </>
-            )
+            ))
           )}
         </div>
       </aside>

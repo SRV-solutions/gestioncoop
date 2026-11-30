@@ -5,20 +5,14 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Banknote,
-  Droplets,
   Eye,
   EyeOff,
   FileText,
-  Flame,
   HardHat,
-  HeartHandshake,
   LayoutDashboard,
   Settings,
-  Tv,
   User,
-  Wifi,
   X,
-  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -31,7 +25,6 @@ import {
   type LoginInput,
   type Me,
   type Rol,
-  type Servicio,
 } from '@shared';
 import { api, ApiError, errorMessage, qs } from '../../lib/api';
 import { homeFor, useAuth } from '../../lib/auth';
@@ -39,16 +32,8 @@ import { cn } from '../../lib/cn';
 import { cooperativaElegida, elegirCooperativa, olvidarCooperativa } from '../../lib/cooperativa-elegida';
 import { cuentasRecordadas, olvidarCuenta, recordarCuenta, type CuentaRecordada } from '../../lib/cuentas';
 import { BotonTema, CoopMark, NombreProducto, PoweredBy } from '../../components/Logo';
+import { SERVICIO_ICON } from '../../components/servicios';
 import { Button, ErrorState, Field, FormAlert, Skeleton } from '../../components/ui';
-
-const SERVICIO_ICON: Record<Servicio, LucideIcon> = {
-  energia: Zap,
-  agua: Droplets,
-  internet: Wifi,
-  tv: Tv,
-  sepelio: HeartHandshake,
-  gas: Flame,
-};
 
 const ROL_ICON: Partial<Record<Rol, LucideIcon>> = {
   socio: User,

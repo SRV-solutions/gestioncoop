@@ -6,6 +6,7 @@ import {
   formatMoney,
   formatPrecio,
   nombreDeMes,
+  formaDeCobro,
   SERVICIO_ETIQUETA,
   type Aviso,
   type Categoria,
@@ -90,7 +91,7 @@ export function explicarFactura(d: DatosExplicacion): PorQuePago {
   } else {
     agregar('consumo', 'Consumo', escalones, d.consumo ? `${numero(d.consumo.facturado)} ${unidad}` : null);
   }
-  agregar('abono', d.servicio === 'sepelio' ? 'Cuota de sepelio' : 'Abono del plan', abono, null);
+  agregar('abono', formaDeCobro(d.servicio) === 'adherentes' ? `Cuota de ${SERVICIO_ETIQUETA[d.servicio].toLowerCase()}` : 'Abono del plan', abono, null);
   agregar('cargos', 'Otros cargos', cargos, nombres(cargos) || null);
   agregar('impuestos', 'Impuestos y tasas', impuestos, nombres(impuestos) || null);
   agregar('adicionales', 'Adicionales', adicionales, nombres(adicionales) || null);

@@ -1,19 +1,23 @@
-// Planes de internet y TV (abono fijo) y reglas de vencimiento, mora y corte.
+// Planes (el abono fijo de los servicios sin medidor) y reglas de vencimiento, mora y corte.
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Wifi } from 'lucide-react';
+import { Plus, Wifi } from 'lucide-react';
 import {
   formatMoney,
   formatNumber,
   formatPorcentaje,
+  SERVICIO_ETIQUETA,
+  SERVICIOS_POR_PLAN,
   type ParametrosFacturacion,
   type PlanDetalle,
+  type PlanNuevoInput,
+  type ServicioPorPlan,
   type TarifasResumen,
 } from '@shared';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { Modal } from '../../components/Modal';
 import { SERVICIO_CORTO, SERVICIO_ICON } from '../../components/servicios';
-import { Button, Card, Check, Empty, Field, FormAlert } from '../../components/ui';
+import { Button, Card, Check, Empty, Field, FormAlert, SelectField } from '../../components/ui';
 
 interface Props {
   datos: TarifasResumen;
@@ -21,18 +25,28 @@ interface Props {
   alCambiar: () => void;
 }
 
+const LISTA_DE_SERVICIOS = new Intl.ListFormat('es', { type: 'conjunction' }).format(SERVICIOS_POR_PLAN.map((s) => SERVICIO_ETIQUETA[s].toLowerCase()));
+
 export function PlanesYMora({ datos, puedeEditar, alCambiar }: Props) {
   const [plan, setPlan] = useState<PlanDetalle | null>(null);
+  const [creando, setCreando] = useState(false);
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
       <section aria-labelledby="titulo-planes">
-        <h3 id="titulo-planes" className="mb-2 text-sm font-semibold uppercase tracking-wide text-tinta-suave">
-          Planes de internet y TV
-        </h3>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 id="titulo-planes" className="text-sm font-semibold uppercase tracking-wide text-tinta-suave">
+            Planes
+          </h3>
+          {puedeEditar && (
+            <Button variant="secondary" icon={Plus} onClick={() => setCreando(true)}>
+              Nuevo plan
+            </Button>
+          )}
+        </div>
         <Card className="overflow-hidden">
           {datos.planes.length === 0 ? (
             <Empty icon={Wifi} title="No hay planes cargados">
-              Los planes son los abonos fijos de internet y TV. Si la cooperativa no presta esos servicios, no hace falta ninguno.
+              Los planes son los abonos fijos de los servicios sin medidor: {LISTA_DE_SERVICIOS}. Si la cooperativa no presta ninguno, no hace falta cargar planes.
             </Empty>
           ) : (
             <ul className="divide-y divide-linea">
@@ -74,6 +88,15 @@ export function PlanesYMora({ datos, puedeEditar, alCambiar }: Props) {
         <Card className="px-5 py-5">{puedeEditar ? <FormParametros actuales={datos.parametros} alCambiar={alCambiar} /> : <ParametrosLectura p={datos.parametros} />}</Card>
       </section>
 
+      {creando && (
+        <PlanNuevoDialog
+          onClose={() => setCreando(false)}
+          onSaved={() => {
+            setCreando(false);
+            alCambiar();
+          }}
+        />
+      )}
       {plan && (
         <PrecioDialog
           plan={plan}
@@ -225,6 +248,53 @@ function PrecioDialog({ plan, onClose, onSaved }: { plan: PlanDetalle; onClose: 
         }}
       >
         <Field label="Precio por mes ($)" inputMode="decimal" autoFocus value={precio} onChange={(e) => setPrecio(e.target.value)} error={error} />
+      </form>
+    </Modal>
+  );
+}
+
+function PlanNuevoDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [servicio, setServicio] = useState<ServicioPorPlan>(SERVICIOS_POR_PLAN[0]);
+  const [nombre, setNombre] = useState('');
+  const [precio, setPrecio] = useState('');
+  const crear = useMutation({
+    mutationFn: (plan: PlanNuevoInput) => api.post<PlanDetalle>('/tarifas/planes', plan),
+    onSuccess: onSaved,
+  });
+  const campos = crear.error instanceof ApiError ? (crear.error.fields ?? {}) : {};
+  const errorGeneral = crear.isError && Object.keys(campos).length === 0 ? errorMessage(crear.error) : undefined;
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    crear.mutate({ servicio, nombre, precio: precio.trim() });
+  };
+
+  return (
+    <Modal
+      title="Nuevo plan"
+      description="El abono fijo que paga por mes una conexión. Después se le asigna a cada conexión desde la ficha del socio."
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" form="form-plan-nuevo" loading={crear.isPending}>
+            Crear plan
+          </Button>
+        </>
+      }
+    >
+      <form id="form-plan-nuevo" noValidate onSubmit={enviar} className="space-y-4">
+        {errorGeneral && <FormAlert>{errorGeneral}</FormAlert>}
+        <SelectField label="Servicio" value={servicio} onChange={(e) => setServicio(e.target.value as ServicioPorPlan)} error={campos.servicio}>
+          {SERVICIOS_POR_PLAN.map((s) => (
+            <option key={s} value={s}>
+              {SERVICIO_ETIQUETA[s]}
+            </option>
+          ))}
+        </SelectField>
+        <Field label="Nombre del plan" autoFocus value={nombre} onChange={(e) => setNombre(e.target.value)} error={campos.nombre} hint="Por ejemplo: Cloacas residencial, Línea fija, Internet 100 Mbps." />
+        <Field label="Precio por mes ($)" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} error={campos.precio} />
       </form>
     </Modal>
   );

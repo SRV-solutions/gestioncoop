@@ -54,6 +54,8 @@ const RESOLUCIONES: Record<ServicioReclamo, string[]> = {
   agua: ['Se reparó la cañería en la vereda.', 'Se purgó la red y se normalizó la presión.', 'Se cambió la llave de paso.', 'Se limpió el tanque de reserva del barrio.'],
   internet: ['Se reconfiguró el módem.', 'Se cambió el conector de la antena.'],
   tv: ['Se reemplazó el decodificador.', 'Se reorientó la antena.'],
+  cloacas: ['Se destapó la colectora.', 'Se repuso la tapa de la boca de registro.'],
+  telefonia: ['Se reparó la línea en la caja de distribución.', 'Se cambió la ficha del teléfono.'],
   administrativo: ['Se revisó la lectura: estaba bien tomada. Se le explicó el cálculo.', 'Se encontró el pago y se aplicó a la factura.', 'Se le explicó el trámite y los requisitos.'],
 };
 

@@ -269,7 +269,7 @@ describe('comisión por factura', () => {
     const negativo = await cargar({ porcentaje: 0, desde: manana, preciosServicio: { agua: -1 } });
     expect(negativo.status).toBe(400);
     expect(negativo.body.error.fields['preciosServicio.agua']).toMatch(/negativo/);
-    for (const mal of [{ gas: 100 }, { cloacas: 100 }, { energia: 'mil' }, { energia: 100.555 }, { energia: 100_001 }]) {
+    for (const mal of [{ gas: 100 }, { alumbrado: 100 }, { energia: 'mil' }, { energia: 100.555 }, { energia: 100_001 }]) {
       expect((await cargar({ porcentaje: 0, desde: manana, preciosServicio: mal })).status).toBe(400);
     }
 

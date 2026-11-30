@@ -115,6 +115,8 @@ export class Sesion extends Model<InferAttributes<Sesion>, InferCreationAttribut
   declare expiraEl: Date;
   declare revocadaEl: CreationOptional<Date | null>;
   declare usadoEl: CreationOptional<Date | null>;
+  /** Pantalla bloqueada por inactividad: no se renueva hasta que vuelve a escribir la contraseña. */
+  declare bloqueadaEl: CreationOptional<Date | null>;
   declare userAgent: CreationOptional<string | null>;
   declare ip: CreationOptional<string | null>;
   declare creadoEl: CreationOptional<Date>;
@@ -129,6 +131,7 @@ Sesion.init(
     expiraEl: { type: DataTypes.DATE, allowNull: false },
     revocadaEl: { type: DataTypes.DATE, allowNull: true },
     usadoEl: { type: DataTypes.DATE, allowNull: true },
+    bloqueadaEl: { type: DataTypes.DATE, allowNull: true },
     userAgent: { type: DataTypes.STRING(300), allowNull: true },
     ip: { type: DataTypes.STRING(64), allowNull: true },
     creadoEl: DataTypes.DATE,

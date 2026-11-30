@@ -1,20 +1,10 @@
 // Vocabulario de tarifas y del motor de cálculo, compartido entre la API y el client.
 // Importes, precios y cantidades viajan como texto ("2606.1688"): nunca como número con coma flotante.
 import { z } from 'zod';
-import { CATEGORIAS, CONDICIONES_IVA, SERVICIOS_CONEXION, type Categoria, type CondicionIva, type ServicioConexion } from './padron';
+import { CATEGORIAS, CONDICIONES_IVA, type Categoria, type CondicionIva } from './padron';
+import { formaDeCobro, SERVICIO_ETIQUETA, SERVICIOS_CON_CUADRO, SERVICIOS_CONEXION, SERVICIOS_POR_PLAN, type ServicioConCuadro, type ServicioConexion } from './servicios';
 
 /* ───────────────────────── Cuadros tarifarios ───────────────────────── */
-
-/** Servicios que se cobran con un cuadro (cargo fijo + escalones). Internet y TV van por plan. */
-export const SERVICIOS_CON_CUADRO = ['energia', 'agua', 'sepelio'] as const satisfies readonly ServicioConexion[];
-export type ServicioConCuadro = (typeof SERVICIOS_CON_CUADRO)[number];
-
-/** Servicios con medidor. */
-export const SERVICIOS_MEDIDOS = ['energia', 'agua'] as const satisfies readonly ServicioConCuadro[];
-export type ServicioMedido = (typeof SERVICIOS_MEDIDOS)[number];
-
-/** En qué se mide lo que cobra cada cuadro. En sepelio, el «consumo» es la cantidad de adherentes. */
-export const UNIDAD_SERVICIO: Record<ServicioConCuadro, string> = { energia: 'kWh', agua: 'm³', sepelio: 'adherentes' };
 
 export interface EscalonTarifa {
   /** Desde qué consumo rige (el primero arranca en 0). */
@@ -42,7 +32,7 @@ export function etiquetaEscalon(e: Pick<EscalonTarifa, 'desde' | 'hasta'>, unida
 
 export interface CuadroTarifa {
   servicio: ServicioConCuadro;
-  /** `null` en sepelio, que no tiene categorías. */
+  /** `null` en el sepelio y los servicios sociales, que no tienen categorías. */
   categoria: Categoria | null;
   conSubsidio: boolean;
   vigenteDesde: string;
@@ -371,8 +361,9 @@ export const cuadroNuevoSchema = z
   .superRefine((c, ctx) => {
     const error = errorDeEscalones(c.escalones);
     if (error) ctx.addIssue({ code: 'custom', path: ['escalones'], message: error });
-    if (c.servicio === 'sepelio' && c.categoria !== null) ctx.addIssue({ code: 'custom', path: ['categoria'], message: 'Sepelio no lleva categoría' });
-    if (c.servicio !== 'sepelio' && c.categoria === null) ctx.addIssue({ code: 'custom', path: ['categoria'], message: 'Elegí la categoría' });
+    const porAdherentes = formaDeCobro(c.servicio) === 'adherentes';
+    if (porAdherentes && c.categoria !== null) ctx.addIssue({ code: 'custom', path: ['categoria'], message: `${SERVICIO_ETIQUETA[c.servicio]} no lleva categoría` });
+    if (!porAdherentes && c.categoria === null) ctx.addIssue({ code: 'custom', path: ['categoria'], message: 'Elegí la categoría' });
     if (c.servicio !== 'energia' && c.conSubsidio) ctx.addIssue({ code: 'custom', path: ['conSubsidio'], message: 'Solo la energía tiene cuadro con subsidio' });
   });
 export type CuadroNuevoInput = z.infer<typeof cuadroNuevoSchema>;
@@ -417,6 +408,13 @@ export const parametrosFacturacionSchema = z.object({
 });
 
 export const planPrecioSchema = z.object({ precio: decimalSchema(2, 'Escribí el precio') });
+
+export const planNuevoSchema = z.object({
+  servicio: z.enum(SERVICIOS_POR_PLAN, { error: 'Elegí un servicio que se cobre por plan' }),
+  nombre: z.string({ error: 'Escribí el nombre' }).trim().min(2, 'Escribí el nombre').max(80, 'Es demasiado largo'),
+  precio: decimalSchema(2, 'Escribí el precio'),
+});
+export type PlanNuevoInput = z.input<typeof planNuevoSchema>;
 
 /** Simulador: «¿cuánto pagaría una conexión así con las tarifas de este mes?». */
 export const simulacionSchema = z.object({

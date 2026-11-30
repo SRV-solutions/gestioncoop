@@ -80,7 +80,7 @@ export function SepelioPage() {
         <Skeleton className="h-60 rounded-2xl" />
       ) : consulta.isError || !c ? (
         <ErrorState message={errorMessage(consulta.error)} onRetry={() => void consulta.refetch()} />
-      ) : c.beneficiarios.length === 0 ? (
+      ) : c.beneficiarios.every((b) => b.bajaEl !== null) ? (
         <Card>
           <Empty icon={HeartHandshake} title="No tenés personas adheridas">
             Si querés sumar a alguien de tu familia al servicio de sepelio, acercate a la cooperativa.
@@ -90,7 +90,7 @@ export function SepelioPage() {
         <>
           <Card className="overflow-hidden">
             <ul className="divide-y divide-linea">
-              {c.beneficiarios.map((b) => (
+              {c.beneficiarios.filter((b) => b.bajaEl === null).map((b) => (
                 <li key={b.id} className="flex items-center gap-3 px-4 py-3.5">
                   <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-marca-tenue text-marca-texto">
                     <HeartHandshake className="size-5" aria-hidden />

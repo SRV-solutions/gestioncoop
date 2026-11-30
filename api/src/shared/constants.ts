@@ -40,14 +40,3 @@ export function sortRoles(roles: readonly Rol[]): Rol[] {
   return ROL_PRIORIDAD.filter((r) => roles.includes(r));
 }
 
-export const SERVICIOS = ['energia', 'agua', 'internet', 'tv', 'sepelio', 'gas'] as const;
-export type Servicio = (typeof SERVICIOS)[number];
-
-export const SERVICIO_ETIQUETA: Record<Servicio, string> = {
-  energia: 'Energía eléctrica',
-  agua: 'Agua potable',
-  internet: 'Internet',
-  tv: 'TV',
-  sepelio: 'Sepelio',
-  gas: 'Gas envasado',
-};

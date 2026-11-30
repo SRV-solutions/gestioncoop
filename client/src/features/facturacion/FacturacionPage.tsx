@@ -10,6 +10,7 @@ import {
   formatCantidad,
   formatComprobante,
   formatDate,
+  formaDeCobro,
   formatMoney,
   formatNumber,
   nombreDeMes,
@@ -441,7 +442,7 @@ function PorServicio({ filas }: { filas: ResumenServicio[] }) {
                   </span>
                 </th>
                 <td className="px-3 py-3 text-right tabular-nums text-tinta">{formatNumber(f.cantidad)}</td>
-                <td className="hidden px-3 py-3 text-right tabular-nums text-tinta-suave sm:table-cell">{f.consumo !== null && f.servicio !== 'sepelio' ? `${formatCantidad(Math.round(Number(f.consumo)))} ${unidad}` : '—'}</td>
+                <td className="hidden px-3 py-3 text-right tabular-nums text-tinta-suave sm:table-cell">{f.consumo !== null && formaDeCobro(f.servicio) !== 'adherentes' ? `${formatCantidad(Math.round(Number(f.consumo)))} ${unidad}` : '—'}</td>
                 <td className="px-5 py-3 text-right font-semibold tabular-nums text-tinta">{formatMoney(f.total)}</td>
               </tr>
             );

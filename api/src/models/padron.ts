@@ -253,6 +253,9 @@ export class Medidor extends Model<InferAttributes<Medidor>, InferCreationAttrib
   declare instaladoEl: string;
   /** Con fecha = ya no está colocado (queda como historial de cambios de medidor). */
   declare retiradoEl: CreationOptional<string | null>;
+  /** Lo que marcaba al colocarlo y al retirarlo (vacío en los medidores cargados antes de guardarlo). */
+  declare lecturaInicial: CreationOptional<string | null>;
+  declare lecturaFinal: CreationOptional<string | null>;
   declare creadoEl: CreationOptional<Date>;
   declare actualizadoEl: CreationOptional<Date>;
 }
@@ -268,6 +271,8 @@ Medidor.init(
     digitos: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 5 },
     instaladoEl: { type: DataTypes.DATEONLY, allowNull: false },
     retiradoEl: { type: DataTypes.DATEONLY, allowNull: true },
+    lecturaInicial: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
+    lecturaFinal: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     creadoEl: DataTypes.DATE,
     actualizadoEl: DataTypes.DATE,
   },
@@ -287,6 +292,8 @@ export class BeneficiarioSepelio extends Model<
   declare nroDoc: string;
   declare parentesco: string;
   declare altaEl: string;
+  /** Último día con cobertura; vacío = sigue adherido. */
+  declare bajaEl: CreationOptional<string | null>;
   declare creadoEl: CreationOptional<Date>;
   declare actualizadoEl: CreationOptional<Date>;
 }
@@ -300,6 +307,7 @@ BeneficiarioSepelio.init(
     nroDoc: { type: DataTypes.STRING(11), allowNull: false },
     parentesco: { type: DataTypes.STRING(24), allowNull: false },
     altaEl: { type: DataTypes.DATEONLY, allowNull: false },
+    bajaEl: { type: DataTypes.DATEONLY, allowNull: true },
     creadoEl: DataTypes.DATE,
     actualizadoEl: DataTypes.DATE,
   },

@@ -3,13 +3,14 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, Check, ChevronDown, CircleCheck, Droplets, LocateFixed, MessageSquareWarning, Plus, ReceiptText, Trash2, TriangleAlert, Tv, Wifi, Zap, type LucideIcon } from 'lucide-react';
+import { Camera, Check, ChevronDown, CircleCheck, LocateFixed, MessageSquareWarning, Plus, ReceiptText, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react';
 import {
   ESTADO_RECLAMO_ETIQUETA,
   ESTADO_RECLAMO_SOCIO,
   ESTADOS_RECLAMO,
   formatDateTime,
   SERVICIO_RECLAMO_ETIQUETA,
+  SERVICIOS_CORTE,
   TIPOS_RECLAMO,
   type CuentaPortal,
   type ReclamoDetalle,
@@ -20,9 +21,10 @@ import { api, ApiError, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { achicarFoto } from '../../lib/foto';
 import { Badge, Button, Card, Empty, ErrorState, FormAlert, Skeleton } from '../../components/ui';
+import { SERVICIO_ICON } from '../../components/servicios';
 import { SubPagina } from './piezas';
 
-const ICONO: Record<ServicioReclamo, LucideIcon> = { energia: Zap, agua: Droplets, internet: Wifi, tv: Tv, administrativo: ReceiptText };
+const ICONO: Record<ServicioReclamo, LucideIcon> = { ...SERVICIO_ICON, administrativo: ReceiptText };
 const TONO = { nuevo: 'alerta', asignado: 'marca', en_curso: 'marca', resuelto: 'exito' } as const;
 
 /* ───────────────────────── Mis reclamos ───────────────────────── */
@@ -158,7 +160,7 @@ export function NuevoReclamoPage() {
   const conexiones = cuenta.data?.conexiones ?? [];
   const conexion = conexiones.length === 1 ? conexiones[0]! : (conexiones.find((c) => c.id === conexionId) ?? null);
   const servicios: ServicioReclamo[] = conexion
-    ? [...(['energia', 'agua', 'internet', 'tv'] as const).filter((s) => conexion.servicios.some((x) => x.servicio === s && x.estado !== 'baja')), 'administrativo']
+    ? [...SERVICIOS_CORTE.filter((s) => conexion.servicios.some((x) => x.servicio === s && x.estado !== 'baja')), 'administrativo']
     : [];
   const tipoElegido = servicio && tipo ? TIPOS_RECLAMO[servicio].find((t) => t.codigo === tipo) : undefined;
 

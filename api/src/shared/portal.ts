@@ -3,9 +3,9 @@
 import { z } from 'zod';
 import type { MedioPago } from './caja';
 import type { CalculoComprobante, EstadoComprobante, TipoComprobante } from './facturacion';
-import type { Categoria, ConexionDetalle, ServicioConexion, SocioDetalle } from './padron';
+import type { Categoria, ConexionDetalle, SocioDetalle } from './padron';
+import type { ServicioConexion, ServicioMedido } from './servicios';
 import { subdominioSchema } from './schemas';
-import type { ServicioMedido } from './tarifas';
 
 /* ───────────────────────── Facturas del socio ───────────────────────── */
 

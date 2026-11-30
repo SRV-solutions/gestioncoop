@@ -1,6 +1,7 @@
 // Código compartido entre la API y el client (que lo importa como '@shared').
 // Acá solo va lo que no depende de Node ni del navegador: constantes, tipos, validaciones y formato.
 export * from './constants';
+export * from './servicios';
 export * from './format';
 export * from './types';
 export * from './schemas';

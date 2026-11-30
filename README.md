@@ -88,7 +88,16 @@ se cambie de conexión (tabla `intentos_acceso_socio`; la pausa queda en la audi
 como lo escriben, exista o no, así la pausa no revela si el socio existe. La primera vez se le arma un usuario por dentro
 (sin email y con una clave al azar que nadie conoce) para que tenga sesión.
 
-- **La sesión del socio dura 90 días** sin usarse (la del personal, 30) y se renueva con cada uso.
+- **Cuánto dura cada sesión** (`vigenciaDeSesion` en `api/src/lib/session.ts`):
+  - **Socio:** 90 días sin usarse; cada uso vuelve a contar los 90.
+  - **Operario:** 30 días (trabaja en la calle, a veces sin señal).
+  - **Oficina** (caja, facturación, administración, gerencia y SRV): vence a las 2 horas sin uso y a las 12 del
+    ingreso aunque se la siga usando. Con un rol de oficina manda esta regla.
+- **Bloqueo de pantalla de la oficina:** a los 15 minutos sin tocar teclado ni mouse la pantalla se tapa y pide la
+  contraseña. Lo que estaba en pantalla no se pierde: los pedidos esperan hasta que se desbloquea. Como la campanita
+  de alertas consulta al servidor cada minuto, la inactividad la mide la pantalla; al bloquearse avisa al servidor
+  (`/auth/bloquear`) y la sesión deja de renovarse hasta `/auth/desbloquear` con la contraseña. Las pestañas del mismo
+  navegador se bloquean y desbloquean juntas. «No soy yo: salir» cierra la sesión para que entre otra persona.
 - **«Salir» y «Ver otra cuenta»** están en el menú del usuario. Las cuentas que se abrieron en ese dispositivo quedan en
   la pantalla de ingreso (nombre, código de socio y conexión; **nunca el documento**) y se pueden quitar.
 - **Lo que se resigna** (decisión de la cooperativa; el SPEC proponía una contraseña): quien tenga la factura de otra
@@ -159,7 +168,9 @@ La pantalla **Tarifas** (administración, gerencia y facturación; solo administ
   otro que rige desde una fecha y cierra el anterior el día antes. El historial queda.
 - **Impuestos y cargos:** porcentajes (sobre cuota fija + consumo, sobre el subtotal o sobre los intereses), montos
   fijos o montos por unidad consumida; por servicio, categoría y condición frente al IVA. También versionados.
-- **Planes y mora:** abonos de internet y TV, interés diario, vencimientos y regla de corte sugerido.
+- **Planes y mora:** abonos de los servicios sin medidor (internet, TV, cloacas, telefonía fija), interés diario,
+  vencimientos y regla de corte sugerido. «Nuevo plan» crea un plan; con su primer plan, el servicio pasa a ser uno de
+  los que presta la cooperativa.
 - **Simulador:** arma una factura con las tarifas cargadas, sin guardar nada.
 
 El motor (`api/src/motor/calcular.ts`) es una función pura: `calcularFactura(entrada)` devuelve los renglones, los
@@ -173,6 +184,51 @@ renglón se redondea a 2 decimales, medio hacia arriba, y el total es la suma de
 - `npm run test:motor` mide la cobertura del motor y falla si baja del 95 %.
 
 Qué valores del seed son reales y cuáles ilustrativos está anotado en `api/src/seed/tarifas.ts`.
+
+### El catálogo de servicios
+
+Cada servicio se define una sola vez, en `api/src/shared/servicios.ts`, con su **forma de cobro**:
+
+| Forma | Cómo se calcula | Servicios |
+|---|---|---|
+| `medidor` | Cuota fija + consumo leído, por escalones de un cuadro | Energía, agua |
+| `adherentes` | Cuota del titular + cuota por adherente del grupo familiar, con un cuadro | Sepelio; servicios sociales: ambulancia y enfermería, banco de sangre, nichos y cementerio |
+| `plan` | El abono mensual del plan de la conexión | Internet, TV, cloacas, telefonía fija |
+| `mostrador` | No va en factura: se vende en la caja, con recibo | Gas envasado |
+
+De ese catálogo salen todas las listas (qué servicios van en una conexión, cuáles llevan cuadro, cuáles admiten
+reclamos y cortes programados, los filtros del mapa). Para sumar un servicio: un renglón al final de los de conexión
+(el mapa guarda el estado de cada servicio por su posición), una migración que lo admita en la base, y el compilador
+marca lo que falta (ícono, tipos de reclamo). `tests/servicios.test.ts` lo verifica.
+
+## Gestión del padrón
+
+Desde la ficha del socio (Padrón) la oficina hace las altas, los cambios y las bajas. Solo **administración y
+facturación**; caja y gerencia miran. Todo va por `api/src/modules/padron-gestion.routes.ts` y cada cambio queda en la
+auditoría (`crear`, `editar`, `alta_servicio`, `cambiar_servicio`, `cambio_medidor`, `baja_servicio`,
+`cortar_servicio`/`reconectar_servicio`, `cambiar_titular`, `baja_socio`, `alta_adherente`, `baja_adherente`).
+
+- **Socios:** «Nuevo socio» en el padrón y «Editar datos» en la ficha. El número es el siguiente (cuenta también los
+  borrados: nunca se reutiliza). Un documento es de un solo socio; con una condición frente al IVA distinta de
+  consumidor final hace falta el CUIT (se revisa el dígito verificador).
+- **Conexiones:** «Nueva conexión» y «Editar domicilio»: dirección, zona, ruta de lectura (sin parada, va al final de la
+  ruta) y ubicación. «Cambiar titular» pasa la conexión a otro socio con sus servicios y medidores, solo si no debe
+  nada y no tiene pre-facturas del mes: lo facturado sigue a nombre de quien era titular.
+- **Servicios:** «Sumar un servicio» pide lo que corresponde a su forma de cobro: el plan; la categoría, el subsidio
+  (solo luz residencial) y el medidor con lo que marca al colocarlo; o nada más (sepelio). «Gestionar» en cada
+  servicio: cambiar el plan o la categoría (rige desde la próxima facturación), cambiar o colocar el medidor, cortar,
+  suspender o reconectar, y dar de baja.
+- **Medidores:** se guarda lo que marcan al colocarlos (`lectura_inicial`) y al retirarlos (`lectura_final`). La
+  primera lectura de un medidor nuevo cuenta el consumo desde la de colocación; el mes en que se retira, la factura
+  suma el tramo que le quedaba hasta la lectura final. Los medidores cargados antes no las tienen y siguen como antes.
+- **Bajas:** la de un servicio pide el último día con servicio (y la lectura final si tiene medidor): la última
+  factura cobra la parte proporcional. El socio se da de baja cuando no le queda ningún servicio y no debe nada.
+- **Grupo familiar:** adherentes con DNI y parentesco; la baja guarda el último día con cobertura. Lo cuentan el
+  sepelio y los servicios sociales: cada uno cobra la cuota del titular más la de cada adherente que sigue al cierre
+  del mes. El sepelio va dentro de la factura de luz (si la conexión la tiene); los servicios sociales, cada uno en su
+  factura. Con su primer cuadro en Tarifas («Otro servicio»), el servicio pasa a ser de los que presta la cooperativa.
+- **Falta:** zonas y rutas se crean todavía por la carga inicial; tampoco se puede borrar una conexión (se dan de baja
+  sus servicios).
 
 ## Lecturas en campo
 

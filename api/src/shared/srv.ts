@@ -1,8 +1,7 @@
 // Panel de SRV: lo que se le cobra a cada cooperativa y el diseño de su factura.
 import { z } from 'zod';
-import { SERVICIO_ETIQUETA } from './constants';
 import { formatMoney, formatPorcentaje } from './format';
-import { SERVICIOS_CONEXION, type ServicioConexion } from './padron';
+import { SERVICIO_ETIQUETA, SERVICIOS_CONEXION, type ServicioConexion } from './servicios';
 
 /* ───────────────────────── Lo que cobra SRV por factura ───────────────────────── */
 

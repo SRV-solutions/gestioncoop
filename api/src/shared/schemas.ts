@@ -21,6 +21,11 @@ export const loginSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** Volver a una pantalla bloqueada: alcanza con la contraseña de quien la estaba usando. */
+export const desbloqueoSchema = z.object({
+  password: z.string({ error: 'Escribí tu contraseña' }).min(1, 'Escribí tu contraseña').max(200, 'Es demasiado larga'),
+});
+
 /** Ingreso con un usuario de prueba (solo con DEMO_MODE). El superadmin nunca entra por acá. */
 export const demoLoginSchema = z.object({
   rol: rolSchema.exclude(['superadmin']),

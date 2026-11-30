@@ -7,6 +7,8 @@ import {
   CATEGORIAS,
   CONDICION_IVA_ETIQUETA,
   CONDICIONES_IVA,
+  esMedido,
+  formaDeCobro,
   formatMoney,
   SERVICIOS_CONEXION,
   UNIDAD_SERVICIO,
@@ -60,11 +62,11 @@ function pedido(f: Form, medido: boolean): SimulacionInput | null {
   if (medido) {
     if (!esNumero(f.consumo)) return null;
     Object.assign(body, { categoria: f.categoria, tieneSubsidio: f.tieneSubsidio, consumo: f.consumo.trim() });
-  } else if (f.servicio !== 'sepelio') {
+  } else if (formaDeCobro(f.servicio) === 'plan') {
     if (!f.planId) return null;
     body.planId = f.planId;
   }
-  if (f.servicio === 'sepelio' || (f.servicio === 'energia' && f.conSepelio)) {
+  if (formaDeCobro(f.servicio) === 'adherentes' || (f.servicio === 'energia' && f.conSepelio)) {
     if (!esEntero(f.adherentes)) return null;
     body.adherentes = Number(f.adherentes);
   }
@@ -96,8 +98,8 @@ export function Simulador({ datos }: { datos: TarifasResumen }) {
   }));
   const set = <K extends keyof Form>(campo: K, valor: Form[K]) => setForm((f) => ({ ...f, [campo]: valor }));
 
-  const medido = form.servicio === 'energia' || form.servicio === 'agua';
-  const unidad = medido ? UNIDAD_SERVICIO[form.servicio as 'energia' | 'agua'] : '';
+  const medido = esMedido(form.servicio);
+  const unidad = esMedido(form.servicio) ? UNIDAD_SERVICIO[form.servicio] : '';
   const planes = datos.planes.filter((p) => p.servicio === form.servicio && p.activo);
   // Solo las categorías que tienen cuadro cargado para ese servicio.
   const categorias = useMemo(
@@ -178,7 +180,7 @@ export function Simulador({ datos }: { datos: TarifasResumen }) {
           </>
         )}
 
-        {(form.servicio === 'internet' || form.servicio === 'tv') &&
+        {formaDeCobro(form.servicio) === 'plan' &&
           (planes.length ? (
             <SelectField label="Plan" value={form.planId ?? ''} onChange={(e) => set('planId', Number(e.target.value) || null)}>
               {planes.map((p) => (
@@ -194,9 +196,9 @@ export function Simulador({ datos }: { datos: TarifasResumen }) {
         {form.servicio === 'energia' && haySepelio && (
           <Check label="Sumar el servicio de sepelio a la factura" checked={form.conSepelio} onChange={(e) => set('conSepelio', e.target.checked)} />
         )}
-        {(form.servicio === 'sepelio' || (form.servicio === 'energia' && form.conSepelio)) && (
+        {(formaDeCobro(form.servicio) === 'adherentes' || (form.servicio === 'energia' && form.conSepelio)) && (
           <Field
-            label="Adherentes de sepelio"
+            label="Adherentes del grupo familiar"
             hint="Sin contar al titular."
             inputMode="numeric"
             value={form.adherentes}

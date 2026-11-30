@@ -52,6 +52,12 @@ export const config = {
   refreshTokenDays: 30,
   /** El socio entra desde su celular y no tiene contraseña que recordar: la sesión le dura 3 meses. */
   refreshTokenDaysSocio: 90,
+  /**
+   * El personal de oficina (caja, facturación, administración, gerencia, SRV) maneja plata y datos
+   * personales: su sesión vence a las 2 horas sin uso y a las 12 del ingreso (un turno), y la
+   * pantalla se bloquea a los 15 minutos sin tocar nada.
+   */
+  sesionOficina: { inactividadHoras: 2, maximoHoras: 12, bloqueoMinutos: 15 },
   /** Muestra los botones "Entrar como..." y habilita los usuarios de prueba. */
   demoMode: process.env.DEMO_MODE === 'true',
   /** Botones de «Modo demo» en la pantalla de ingreso (entrar sin contraseña). Apagados salvo que se pidan. */

@@ -18,7 +18,7 @@ import { runInCooperativa } from '../src/lib/context';
 import { esperarProcesos, reservarNumeros } from '../src/lib/facturacion';
 import { sellarPendientes, verificarIntegridad } from '../src/lib/integridad';
 import { hoy } from '../src/lib/tarifas';
-import { Auditoria, Comprobante, Notificacion, Periodo, ServicioConexionModel } from '../src/models';
+import { Auditoria, Comprobante, Notificacion, Periodo, Plan, ServicioConexionModel } from '../src/models';
 import { sumarDias } from '../src/motor';
 import { callesInventadas } from '../src/seed/calles-inventadas';
 import { cargarFacturas } from '../src/seed/cargar-facturas';
@@ -321,6 +321,33 @@ describe('paso 3: pre-facturar', () => {
     await runInCooperativa(w.a.id, () => internet!.update({ planId }));
     expect((await correr('prefacturar')).status).toBe(202);
     expect((await estado()).prefactura!.errores).toBe(0);
+  });
+
+  it('cloacas y telefonía fija salen cada una en su factura, con el abono de su plan', async () => {
+    // A una conexión con agua se le suman cloacas y teléfono fijo.
+    const agua = await runInCooperativa(w.a.id, () => ServicioConexionModel.findOne({ where: { servicio: 'agua', estado: 'activo' } }));
+    const NUEVOS = [
+      { servicio: 'cloacas', nombre: 'Cloacas residencial', precio: '4500.00' },
+      { servicio: 'telefonia', nombre: 'Línea fija', precio: '6200.00' },
+    ] as const;
+    await runInCooperativa(w.a.id, async () => {
+      for (const { servicio, nombre, precio } of NUEVOS) {
+        const plan = await Plan.create({ servicio, nombre, precio });
+        await ServicioConexionModel.create({ conexionId: agua!.conexionId, servicio, planId: plan.id, fechaAlta: '2020-01-01' });
+      }
+    });
+
+    await correr('prefacturar');
+    expect((await estado()).prefactura!.errores).toBe(0);
+    for (const { servicio, nombre, precio } of NUEVOS) {
+      const facturas = await sql<{ id: number }>(
+        `SELECT id FROM comprobantes WHERE cooperativa_id = :a AND conexion_id = :conexion AND servicio = :servicio AND anio = :anio AND mes = :mes AND estado = 'borrador'`,
+        { conexion: agua!.conexionId, servicio },
+      );
+      expect(facturas).toHaveLength(1);
+      const abono = (await detalle(facturas[0]!.id)).calculo!.renglones.find((r) => r.codigo === 'ABONO');
+      expect(abono).toMatchObject({ descripcion: `Abono ${nombre}`, importe: precio });
+    }
   });
 
   it('no deja abrir el mes siguiente con este sin emitir', async () => {

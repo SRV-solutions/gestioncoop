@@ -328,6 +328,14 @@ describe('alta y baja a mitad de mes', () => {
     expect(f.avisos).toEqual([]);
   });
 
+  it.each([
+    ['cloacas', 'Cloacas residencial', '4500.00'],
+    ['telefonia', 'Línea fija', '6200.00'],
+  ] as const)('%s paga el abono de su plan', (servicio, nombre, precio) => {
+    const f = calcularFactura({ ...internet({}), servicio, plan: { nombre, precio } });
+    expect(f.renglones).toEqual([expect.objectContaining({ codigo: 'ABONO', servicio, descripcion: `Abono ${nombre}`, importe: precio })]);
+  });
+
   it('alta el día 13: paga 18 de 30 días', () => {
     const f = calcularFactura(internet({ fechaAlta: '2026-11-13' }));
     expect(f.diasActivos).toBe(18);
@@ -583,6 +591,21 @@ describe('sepelio', () => {
       ['gravamen', 'IVA', '2016.00'],
     ]);
     expect(f.consumo).toBeNull();
+  });
+
+  it('un servicio social se cobra igual, con su propio cuadro y en su propia factura', () => {
+    const EMERGENCIAS: CuadroTarifa = { ...SEPELIO, servicio: 'emergencias', cargoFijo: '6000.00', escalones: [{ desde: '0', hasta: null, precio: '1500', subsidiado: false, exentoDe: [] }] };
+    const f = calcularFactura(
+      entrada(null, { servicio: 'emergencias', suministro: { ...entrada(0).suministro, categoria: null }, cuadros: [CUADRO, SEPELIO, EMERGENCIAS], sepelio: { adherentes: 2 } }),
+    );
+    expect(f.renglones.map((r) => [r.servicio, r.codigo, r.descripcion, r.importe])).toEqual([
+      ['emergencias', 'EMERGENCIAS_TITULAR', 'Ambulancia y enfermería · cuota del titular', '6000.00'],
+      ['emergencias', 'EMERGENCIAS_ADHERENTES', 'Ambulancia y enfermería · 2 adherentes', '3000.00'],
+    ]);
+    expect(f.snapshot.cuadros.map((c) => c.servicio)).toEqual(['emergencias']);
+    expect(errorDe(() => calcularFactura(entrada(null, { servicio: 'nichos', suministro: { ...entrada(0).suministro, categoria: null }, sepelio: { adherentes: 0 } }))).message).toMatch(
+      /cuadro de nichos y cementerio/,
+    );
   });
 
   it('datos que faltan o no sirven', () => {

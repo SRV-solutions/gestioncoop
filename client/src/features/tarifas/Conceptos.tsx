@@ -17,6 +17,7 @@ import {
   GRUPO_CONCEPTO_ETIQUETA,
   GRUPOS_CONCEPTO,
   SERVICIO_ETIQUETA,
+  esMedido,
   SERVICIOS_CONEXION,
   TIPO_CONCEPTO_ETIQUETA,
   TIPOS_CONCEPTO,
@@ -66,7 +67,7 @@ function agrupar(conceptos: ConceptoDetalle[], hoy: string): Familia[] {
 function valorLegible(c: Pick<ConceptoDetalle, 'tipo' | 'valor' | 'base' | 'servicio'>): string {
   if (c.tipo === 'porcentaje') return `${formatPorcentaje(c.valor)} sobre ${c.base ? BASE_CONCEPTO_ETIQUETA[c.base].toLowerCase() : 'el servicio'}`;
   if (c.tipo === 'fijo') return `${formatMoney(c.valor)} por factura`;
-  const unidad = c.servicio === 'energia' || c.servicio === 'agua' ? UNIDAD_SERVICIO[c.servicio] : 'unidad';
+  const unidad = c.servicio && esMedido(c.servicio) ? UNIDAD_SERVICIO[c.servicio] : 'unidad';
   return `${formatPrecio(c.valor, 6)} por ${unidad}`;
 }
 

@@ -1,4 +1,5 @@
-import type { Rol, Servicio } from './constants';
+import type { Rol } from './constants';
+import type { Servicio } from './servicios';
 import type { ParametrosFacturacion } from './tarifas';
 import type { Precios } from './srv';
 
@@ -79,6 +80,12 @@ export interface Me {
   };
   /** Cooperativa en la que está trabajando. `null` solo para un superadmin que todavía no eligió. */
   cooperativa: CooperativaPublica | null;
+  sesion: {
+    /** A cuántos minutos sin tocar nada se bloquea la pantalla; `null` = no se bloquea. */
+    bloqueoMinutos: number | null;
+    /** La pantalla quedó bloqueada: hace falta la contraseña para seguir. */
+    bloqueada: boolean;
+  };
 }
 
 /** Datos para pintar la pantalla de ingreso (GET /auth/context). */

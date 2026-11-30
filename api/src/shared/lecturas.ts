@@ -2,7 +2,7 @@
 // del operario. Las reglas viven acá —y no en la pantalla— porque el teléfono las aplica sin conexión
 // y la API las vuelve a aplicar cuando la lectura llega.
 import { z } from 'zod';
-import type { ServicioMedido } from './tarifas';
+import type { ServicioMedido } from './servicios';
 
 /* ───────────────────────── Períodos ───────────────────────── */
 

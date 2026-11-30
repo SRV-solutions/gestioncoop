@@ -1,5 +1,6 @@
 // Vocabulario de reclamos y cortes programados (Fase 6), compartido entre la API y el client.
 import { z } from 'zod';
+import { SERVICIO_NOMBRE_CORTO, SERVICIOS_DE_RED, type ServicioDeRed } from './servicios';
 
 /* ───────────────────────── Reclamos ───────────────────────── */
 
@@ -28,15 +29,9 @@ export const ORIGENES_RECLAMO = ['portal', 'telefono', 'oficina'] as const;
 export type OrigenReclamo = (typeof ORIGENES_RECLAMO)[number];
 export const ORIGEN_RECLAMO_ETIQUETA: Record<OrigenReclamo, string> = { portal: 'App del socio', telefono: 'Teléfono', oficina: 'En la oficina' };
 
-export const SERVICIOS_RECLAMO = ['energia', 'agua', 'internet', 'tv', 'administrativo'] as const;
+export const SERVICIOS_RECLAMO = [...SERVICIOS_DE_RED, 'administrativo'] as const;
 export type ServicioReclamo = (typeof SERVICIOS_RECLAMO)[number];
-export const SERVICIO_RECLAMO_ETIQUETA: Record<ServicioReclamo, string> = {
-  energia: 'Luz',
-  agua: 'Agua',
-  internet: 'Internet',
-  tv: 'TV',
-  administrativo: 'Factura o pagos',
-};
+export const SERVICIO_RECLAMO_ETIQUETA: Record<ServicioReclamo, string> = { ...SERVICIO_NOMBRE_CORTO, administrativo: 'Factura o pagos' };
 
 export interface TipoReclamo {
   codigo: string;
@@ -72,6 +67,15 @@ export const TIPOS_RECLAMO: Record<ServicioReclamo, TipoReclamo[]> = {
     { codigo: 'sin_senal', nombre: 'No tengo señal', prioridad: 'media' },
     { codigo: 'canales', nombre: 'Faltan canales o se ve mal', prioridad: 'baja' },
   ],
+  cloacas: [
+    { codigo: 'desborde', nombre: 'Desborde o cloaca tapada', prioridad: 'urgente', ayuda: 'Si podés, no uses los desagües de tu casa hasta que pase la cuadrilla.' },
+    { codigo: 'tapa', nombre: 'Tapa de la calle rota o faltante', prioridad: 'alta', ayuda: 'No te acerques al pozo. Si es urgente, llamá a la guardia.' },
+    { codigo: 'olor', nombre: 'Mal olor en la calle', prioridad: 'media' },
+  ],
+  telefonia: [
+    { codigo: 'sin_tono', nombre: 'No tengo tono', prioridad: 'alta', ayuda: 'Antes, fijate si el cable del teléfono está bien enchufado.' },
+    { codigo: 'ruido', nombre: 'Se escucha con ruido o se corta', prioridad: 'media' },
+  ],
   administrativo: [
     { codigo: 'factura', nombre: 'Mi factura está mal', prioridad: 'media' },
     { codigo: 'pago', nombre: 'Pagué y figura como deuda', prioridad: 'media' },
@@ -89,6 +93,8 @@ export const CUADRILLAS: Record<ServicioReclamo, string[]> = {
   agua: ['Cuadrilla de agua', 'Guardia de agua'],
   internet: ['Técnico de internet y TV'],
   tv: ['Técnico de internet y TV'],
+  cloacas: ['Cuadrilla de agua', 'Guardia de agua'],
+  telefonia: ['Técnico de telefonía'],
   administrativo: ['Atención al socio'],
 };
 
@@ -231,8 +237,8 @@ export interface PaginaReclamos {
 
 /* ───────────────────────── Cortes programados ───────────────────────── */
 
-export const SERVICIOS_CORTE = ['energia', 'agua', 'internet', 'tv'] as const;
-export type ServicioCorte = (typeof SERVICIOS_CORTE)[number];
+export const SERVICIOS_CORTE = SERVICIOS_DE_RED;
+export type ServicioCorte = ServicioDeRed;
 
 export const corteSchema = z
   .object({

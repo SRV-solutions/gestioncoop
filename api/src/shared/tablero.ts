@@ -13,9 +13,9 @@
 //   a facturas de ese servicio o zona.
 import { z } from 'zod';
 import type { MedioPago } from './caja';
-import { SERVICIOS_CONEXION, type ServicioConexion, type TipoZona } from './padron';
+import type { TipoZona } from './padron';
+import { SERVICIOS_CONEXION, type ServicioConexion, type ServicioMedido } from './servicios';
 import type { ServicioReclamo } from './reclamos';
-import type { ServicioMedido } from './tarifas';
 
 /* ───────────────────────── Filtros ───────────────────────── */
 

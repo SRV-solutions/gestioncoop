@@ -92,6 +92,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * con qc.clear() se borraría también 'me' y nadie se enteraría del cambio.
    */
   const adopt = <T extends Me | null>(next: T): T => {
+    try {
+      localStorage.removeItem('gc:bloqueada');
+    } catch {
+      // Sin almacenamiento no hay bloqueo compartido que limpiar.
+    }
     qc.setQueryData(['me'], recordar(next));
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' });
     return next;

@@ -1,6 +1,7 @@
 // Factura electrónica con ARCA: cómo se conecta cada cooperativa y cómo se informa cada concepto.
 import { z } from 'zod';
-import type { CondicionIva, ServicioConexion } from './padron';
+import type { CondicionIva } from './padron';
+import type { ServicioConexion } from './servicios';
 
 export const AMBIENTES_FISCALES = ['simulado', 'homologacion', 'produccion'] as const;
 export type AmbienteFiscal = (typeof AMBIENTES_FISCALES)[number];

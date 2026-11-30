@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from './lib/api';
 import { AuthProvider } from './lib/auth';
 import { App } from './App';
+import { BloqueoPantalla } from './components/BloqueoPantalla';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,6 +30,7 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <AuthProvider>
           <App />
+          <BloqueoPantalla />
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

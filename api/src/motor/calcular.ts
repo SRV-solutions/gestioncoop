@@ -12,7 +12,8 @@ import {
   errorDeEscalones,
   etiquetaEscalon,
   SERVICIO_ETIQUETA,
-  SERVICIOS_MEDIDOS,
+  esMedido,
+  formaDeCobro,
   UNIDAD_SERVICIO,
   type Aviso,
   type ConceptoTarifa,
@@ -23,6 +24,7 @@ import {
   type FacturaCalculada,
   type GrupoRenglon,
   type Renglon,
+  type ServicioConCuadro,
   type ServicioMedido,
 } from '../shared';
 import { ErrorDeCalculo } from './errores';
@@ -56,8 +58,6 @@ const dinero = (d: Decimal) => redondear(d).toFixed(2);
 /** Cantidades y precios: hasta 4 decimales, sin ceros de relleno. */
 const numero = (d: Decimal, decimales = 4) => d.toDecimalPlaces(decimales, Decimal.ROUND_HALF_UP).toFixed();
 const legible = (d: Decimal) => numero(d).replace('.', ',');
-
-const esMedido = (servicio: string): servicio is ServicioMedido => (SERVICIOS_MEDIDOS as readonly string[]).includes(servicio);
 
 const ORDEN_GRUPO: Record<GrupoRenglon, number> = { basico: 0, cargo: 1, gravamen: 2, adicional: 3, recargo: 4 };
 
@@ -271,9 +271,9 @@ export function calcularFactura(e: EntradaFactura): FacturaCalculada {
         });
       }
     });
-  } else if (e.servicio === 'sepelio') {
-    if (!e.sepelio) throw new ErrorDeCalculo('dato_invalido', 'Falta la cantidad de adherentes de sepelio');
-    renglones.push(...renglonesDeSepelio(e, 'basico', diasActivos, dias, cuadrosUsados));
+  } else if (formaDeCobro(e.servicio) === 'adherentes') {
+    if (!e.sepelio) throw new ErrorDeCalculo('dato_invalido', `Falta la cantidad de adherentes de ${SERVICIO_ETIQUETA[e.servicio].toLowerCase()}`);
+    renglones.push(...renglonesDeAdherentes(e, e.servicio as ServicioConCuadro, 'basico', diasActivos, dias, cuadrosUsados));
   } else {
     if (!e.plan) throw new ErrorDeCalculo('sin_plan', `La conexión no tiene un plan de ${SERVICIO_ETIQUETA[e.servicio]} asignado`);
     const precio = noNegativo(e.plan.precio, 'precio del plan');
@@ -291,10 +291,10 @@ export function calcularFactura(e: EntradaFactura): FacturaCalculada {
     });
   }
 
-  /* ── Sepelio dentro de la factura de otro servicio ── */
-  if (e.sepelio && e.servicio !== 'sepelio') {
+  /* ── Sepelio dentro de la factura de otro servicio (no en la de un servicio que ya se cobra por adherentes) ── */
+  if (e.sepelio && formaDeCobro(e.servicio) !== 'adherentes') {
     const rango = interseccion(e.periodo, { desde: e.sepelio.fechaAlta ?? e.periodo.desde, hasta: e.sepelio.fechaBaja ?? null });
-    if (rango) renglones.push(...renglonesDeSepelio(e, 'adicional', diasEntre(rango.desde, rango.hasta), dias, cuadrosUsados));
+    if (rango) renglones.push(...renglonesDeAdherentes(e, 'sepelio', 'adicional', diasEntre(rango.desde, rango.hasta), dias, cuadrosUsados));
   }
 
   /* ── Cargos propios de la conexión ── */
@@ -403,27 +403,32 @@ export function calcularFactura(e: EntradaFactura): FacturaCalculada {
   };
 }
 
-/* ───────────────────────── Sepelio ───────────────────────── */
+/* ───────────────────────── Sepelio y servicios sociales ───────────────────────── */
 
-/** Cuota del titular + cuota por adherente, con el cuadro vigente al cierre del período. */
-function renglonesDeSepelio(e: EntradaFactura, grupo: 'basico' | 'adicional', diasActivos: number, dias: number, usados: CuadroTarifa[]): Renglon[] {
+/**
+ * Cuota del titular + cuota por adherente del grupo familiar, con el cuadro del servicio vigente al
+ * cierre del período. Así se cobran el sepelio y los servicios sociales.
+ */
+function renglonesDeAdherentes(e: EntradaFactura, servicio: ServicioConCuadro, grupo: 'basico' | 'adicional', diasActivos: number, dias: number, usados: CuadroTarifa[]): Renglon[] {
   const cierre = e.periodo.hasta;
-  const cuadro = (e.cuadros ?? []).find((c) => c.servicio === 'sepelio' && c.vigenteDesde <= cierre && (c.vigenteHasta === null || c.vigenteHasta >= cierre));
-  if (!cuadro) throw new ErrorDeCalculo('sin_cuadro', `No hay un cuadro de sepelio vigente el ${fechaCorta(cierre)}`);
+  const nombre = SERVICIO_ETIQUETA[servicio];
+  const codigo = servicio.toUpperCase();
+  const cuadro = (e.cuadros ?? []).find((c) => c.servicio === servicio && c.vigenteDesde <= cierre && (c.vigenteHasta === null || c.vigenteHasta >= cierre));
+  if (!cuadro) throw new ErrorDeCalculo('sin_cuadro', `No hay un cuadro de ${nombre.toLowerCase()} vigente el ${fechaCorta(cierre)}`);
   const adherentes = e.sepelio?.adherentes ?? 0;
-  if (!Number.isInteger(adherentes) || adherentes < 0) throw new ErrorDeCalculo('dato_invalido', 'La cantidad de adherentes de sepelio no es válida');
+  if (!Number.isInteger(adherentes) || adherentes < 0) throw new ErrorDeCalculo('dato_invalido', `La cantidad de adherentes de ${nombre.toLowerCase()} no es válida`);
   usados.push(cuadro);
 
   const proporcion = new D(diasActivos).div(dias);
   const nota = diasActivos < dias ? { nota: `Proporcional: ${diasActivos} de ${dias} días` } : {};
   const out: Renglon[] = [];
-  const titular = noNegativo(cuadro.cargoFijo, 'cuota de sepelio');
+  const titular = noNegativo(cuadro.cargoFijo, `cuota de ${nombre.toLowerCase()}`);
   if (!titular.isZero()) {
     out.push({
       grupo,
-      codigo: 'SEPELIO_TITULAR',
-      servicio: 'sepelio',
-      descripcion: 'Sepelio · cuota del titular',
+      codigo: `${codigo}_TITULAR`,
+      servicio,
+      descripcion: `${nombre} · cuota del titular`,
       cantidad: '1',
       unitario: numero(titular),
       porcentaje: null,
@@ -436,9 +441,9 @@ function renglonesDeSepelio(e: EntradaFactura, grupo: 'basico' | 'adicional', di
     const precio = noNegativo(escalon.precio, 'cuota por adherente');
     out.push({
       grupo,
-      codigo: 'SEPELIO_ADHERENTES',
-      servicio: 'sepelio',
-      descripcion: `Sepelio · ${cantidad.eq(1) ? '1 adherente' : `${legible(cantidad)} adherentes`}`,
+      codigo: `${codigo}_ADHERENTES`,
+      servicio,
+      descripcion: `${nombre} · ${cantidad.eq(1) ? '1 adherente' : `${legible(cantidad)} adherentes`}`,
       cantidad: numero(cantidad),
       unitario: numero(precio),
       porcentaje: null,

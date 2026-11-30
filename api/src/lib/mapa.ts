@@ -35,7 +35,7 @@ import {
 } from '../shared';
 import { sequelize } from '../db';
 import { Conexion, CorteProgramadoModel, Periodo, Socio, Zona } from '../models';
-import { CON_SERVICIOS, toConexionDetalle } from '../modules/padron.routes';
+import { CON_SERVICIOS, toConexionDetalle } from './padron';
 import type { TablaExportable } from './exportar';
 import { DESDE_PUNTOS, DONDE_PUNTOS } from './lecturas';
 import { FACTURAS_VALIDAS } from './tablero';
@@ -271,7 +271,6 @@ interface FilaArea {
 }
 
 const col = (clave: string, titulo: string, tipo: ColumnaInforme['tipo'], ancho: number, suma = false): ColumnaInforme => ({ clave, titulo, tipo, ancho, ...(suma ? { suma } : {}) });
-const ORDEN: ServicioConexion[] = ['energia', 'agua', 'internet', 'tv', 'sepelio'];
 
 /**
  * Resumen y lista de las conexiones elegidas en el mapa. Con un servicio, la deuda y la situación
@@ -312,7 +311,7 @@ export async function resumirArea(ids: number[], servicio: ServicioConexion | nu
   let energia = new Decimal(0);
   let agua = new Decimal(0);
   const filas: TablaExportable['filas'] = conexiones.map((c) => {
-    const servicios = [...(c.servicios ?? [])].sort((a, b) => ORDEN.indexOf(a.servicio) - ORDEN.indexOf(b.servicio));
+    const servicios = [...(c.servicios ?? [])].sort((a, b) => SERVICIOS_CONEXION.indexOf(a.servicio) - SERVICIOS_CONEXION.indexOf(b.servicio));
     for (const s of servicios) porServicio[s.servicio]++;
     const propias = deudasDe.get(c.id) ?? [];
     const mirados = servicio ? servicios.filter((s) => s.servicio === servicio) : servicios;

@@ -41,7 +41,7 @@ import { hoy, toCuadro } from '../lib/tarifas';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
 import { calculoDe, enviarPdf, pdfDeComprobante } from './facturacion.routes';
-import { detalleSocio } from './padron.routes';
+import { detalleSocio } from '../lib/padron';
 
 export const socioRouter = Router();
 socioRouter.use(requireRole('socio'));

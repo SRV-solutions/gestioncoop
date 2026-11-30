@@ -2,7 +2,7 @@
 // —deuda, reclamos, cortes, lecturas— por otro, para poder volver a pedirlo seguido sin traer todo.
 import { Router } from 'express';
 import { QueryTypes } from 'sequelize';
-import { areaSchema, CATEGORIAS, type Categoria, type MapaConexiones, type PlanoPropio } from '../shared';
+import { areaSchema, CATEGORIAS, SERVICIOS_CONEXION, type Categoria, type MapaConexiones, type PlanoPropio } from '../shared';
 import { sequelize } from '../db';
 import { Cooperativa, Ruta, Usuario, Zona } from '../models';
 import { writeAudit } from '../lib/audit';
@@ -43,6 +43,9 @@ interface Fila {
   categoria: Categoria | null;
 }
 
+/** Un número por servicio, según su posición en SERVICIOS_CONEXION (así lo lee el client). */
+const porServicio = (valor: (posicion: number) => number) => `CASE sc.servicio ${SERVICIOS_CONEXION.map((s, i) => `WHEN '${s}' THEN ${valor(i)}`).join(' ')} END`;
+
 /**
  * Todas las conexiones ubicadas, en columnas paralelas para que pesen poco (SPEC 6.10: el mapa
  * tiene que andar fluido con 10.000 puntos). Una sola consulta agrupada; SQL crudo, con el filtro
@@ -54,15 +57,13 @@ mapaRouter.get('/conexiones', async (_req, res) => {
     sequelize.query<Fila>(
       `SELECT c.id, c.lng, c.lat, c.zona_id, c.ruta_id, c.orden_ruta, c.orientacion,
               -- bits en el orden de SERVICIOS_CONEXION, solo los servicios activos
-              COALESCE(bit_or(CASE sc.servicio WHEN 'energia' THEN 1 WHEN 'agua' THEN 2 WHEN 'internet' THEN 4
-                                               WHEN 'tv' THEN 8 WHEN 'sepelio' THEN 16 END)
-                       FILTER (WHERE sc.estado = 'activo'), 0)::int AS servicios,
+              COALESCE(bit_or(${porServicio((i) => 1 << i)}) FILTER (WHERE sc.estado = 'activo'), 0)::int AS servicios,
               -- estado del punto: el peor entre energía y agua (índice de ESTADOS_SERVICIO); 3 = todo de baja
               COALESCE(max(CASE sc.estado WHEN 'activo' THEN 0 WHEN 'suspendido' THEN 1 WHEN 'cortado' THEN 2 END)
                        FILTER (WHERE sc.servicio IN ('energia', 'agua') AND sc.estado <> 'baja'), 3)::int AS estado,
               -- estado de cada servicio: 2 bits por servicio (ver empaquetarEstados en shared/mapa.ts)
               COALESCE(bit_or((CASE sc.estado WHEN 'activo' THEN 1 WHEN 'suspendido' THEN 2 WHEN 'cortado' THEN 3 ELSE 0 END)
-                              << (CASE sc.servicio WHEN 'energia' THEN 0 WHEN 'agua' THEN 2 WHEN 'internet' THEN 4 WHEN 'tv' THEN 6 ELSE 8 END)), 0)::int AS estados,
+                              << (${porServicio((i) => i * 2)})), 0)::int AS estados,
               max(sc.categoria) FILTER (WHERE sc.servicio = 'energia' AND sc.estado <> 'baja') AS categoria
        FROM conexiones c
        LEFT JOIN servicios_conexion sc ON sc.conexion_id = c.id AND sc.cooperativa_id = :cooperativaId

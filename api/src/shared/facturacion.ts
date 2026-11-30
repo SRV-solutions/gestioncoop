@@ -4,7 +4,8 @@ import { z } from 'zod';
 import type { EstadoPago, MedioPago } from './caja';
 import { formatComprobante } from './format';
 import type { Anomalia, EstadoPeriodo, MotivoLecturaMenor, Novedad } from './lecturas';
-import { SERVICIOS_CONEXION, type Categoria, type CondicionIva, type ServicioConexion } from './padron';
+import type { Categoria, CondicionIva } from './padron';
+import { SERVICIOS_CONEXION, type ServicioConexion } from './servicios';
 import type { Aviso, ConsumoCalculado, Renglon, TotalesFactura } from './tarifas';
 
 /* ───────────────────────── Comprobantes ───────────────────────── */

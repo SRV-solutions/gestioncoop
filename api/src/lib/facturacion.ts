@@ -10,7 +10,9 @@ import {
   letraDe,
   nombreDeMes,
   SERVICIO_ETIQUETA,
-  SERVICIOS_MEDIDOS,
+  SERVICIOS_CON_CUADRO,
+  esMedido,
+  formaDeCobro,
   TIMEZONE,
   VARIACION_RARA,
   type Categoria,
@@ -24,7 +26,6 @@ import {
   type MotivoRara,
   type ParametrosFacturacion,
   type ServicioConexion,
-  type ServicioMedido,
   type SnapshotComprobante,
   type TipoComprobante,
   type TipoProceso,
@@ -44,7 +45,6 @@ import { cargarConceptos, cargarCuadros, parametrosDe } from './tarifas';
 import { requireCooperativaId } from './tenant';
 
 const LOTE = 250;
-const esMedido = (s: string): s is ServicioMedido => (SERVICIOS_MEDIDOS as readonly string[]).includes(s);
 const mesNumero = (anio: number, mes: number) => anio * 12 + mes;
 
 /** Consulta con parámetros `$nombre` (viajan aparte del SQL: sirve para mandar miles de filas como JSON). */
@@ -88,6 +88,11 @@ interface FilaMedidor {
   tipo: 'real' | 'estimada' | null;
   motivo: MotivoLecturaMenor | null;
   tipo_anterior: 'real' | 'estimada' | null;
+  /** Retirado: el día y lo que marcaba (vacío en los medidores cargados antes de guardarlo). */
+  retirado_el: string | null;
+  lectura_final: string | null;
+  /** Lo último que marcó antes de este mes (o la lectura de colocación). Solo para los retirados. */
+  ultima: string | null;
 }
 
 interface FilaAnterior {
@@ -152,7 +157,7 @@ export interface OpcionesPrefactura {
 
 /**
  * Calcula todas las pre-facturas de un mes y las guarda como borradores (reemplaza las que hubiera).
- * Una por servicio de cada conexión: energía (con el sepelio adentro), agua, internet y TV.
+ * Una por servicio de cada conexión (la energía lleva el sepelio adentro; los servicios sociales van cada uno en la suya).
  * Lo que el motor no puede calcular queda como borrador con su explicación en `error`.
  */
 export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cantidad: number; errores: number }> {
@@ -176,28 +181,39 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
        JOIN conexiones c ON c.id = sc.conexion_id AND c.eliminado_el IS NULL
        JOIN socios s ON s.id = c.socio_id
        LEFT JOIN zonas z ON z.id = c.zona_id
-       WHERE sc.cooperativa_id = $cooperativaId AND sc.estado <> 'baja' AND sc.fecha_alta <= $hasta
-         -- energía y agua se facturan aunque estén cortadas (cargo fijo); internet y TV, solo activos
-         AND (sc.servicio IN ('energia', 'agua', 'sepelio') OR sc.estado = 'activo')
+       WHERE sc.cooperativa_id = $cooperativaId AND sc.fecha_alta <= $hasta
+         AND CASE
+           -- dado de baja: se factura hasta el mes de la baja (la parte proporcional)
+           WHEN sc.estado = 'baja' THEN sc.fecha_baja >= $desde
+           -- lo que lleva cuadro tarifario se factura aunque esté cortado (cuota fija); lo que va por plan, solo activo
+           ELSE sc.servicio IN (${SERVICIOS_CON_CUADRO.map((s) => `'${s}'`).join(', ')}) OR sc.estado = 'activo'
+         END
        ORDER BY c.ruta_id NULLS LAST, c.orden_ruta NULLS LAST, c.id, sc.servicio`,
-      { cooperativaId, hasta: rango.hasta },
+      { cooperativaId, desde: rango.desde, hasta: rango.hasta },
     ),
-    // Medidores colocados, con su lectura del mes (si la hay) y si la del mes anterior fue estimada.
+    // Medidores colocados (y los retirados este mes), con su lectura del mes (si la hay) y si la del mes anterior fue estimada.
     consulta<FilaMedidor>(
       `SELECT m.servicio_conexion_id, m.numero, m.factor_mult AS factor, m.digitos,
-              l.id AS lectura_id, l.valor, l.anterior, l.tipo, l.motivo, lp.tipo AS tipo_anterior
+              l.id AS lectura_id, l.valor, l.anterior, l.tipo, l.motivo, lp.tipo AS tipo_anterior,
+              to_char(m.retirado_el, 'YYYY-MM-DD') AS retirado_el, m.lectura_final, COALESCE(ult.valor, m.lectura_inicial) AS ultima
        FROM medidores m
        JOIN servicios_conexion sc ON sc.id = m.servicio_conexion_id
        LEFT JOIN periodos p ON p.cooperativa_id = m.cooperativa_id AND p.servicio = sc.servicio AND p.anio = $anio AND p.mes = $mes
        LEFT JOIN lecturas l ON l.periodo_id = p.id AND l.medidor_id = m.id
        LEFT JOIN periodos pp ON pp.cooperativa_id = m.cooperativa_id AND pp.servicio = sc.servicio AND (pp.anio * 12 + pp.mes) = $n - 1
        LEFT JOIN lecturas lp ON lp.periodo_id = pp.id AND lp.medidor_id = m.id
-       WHERE m.cooperativa_id = $cooperativaId AND m.retirado_el IS NULL
+       LEFT JOIN LATERAL (
+         SELECT a.valor FROM lecturas a JOIN periodos pa ON pa.id = a.periodo_id
+         WHERE m.retirado_el IS NOT NULL AND a.medidor_id = m.id AND a.valor IS NOT NULL AND (pa.anio * 12 + pa.mes) < $n
+         ORDER BY pa.anio DESC, pa.mes DESC LIMIT 1
+       ) ult ON true
+       WHERE m.cooperativa_id = $cooperativaId AND (m.retirado_el IS NULL OR m.retirado_el >= $desde)
        ORDER BY m.id`,
-      { ...base, n },
+      { ...base, n, desde: rango.desde },
     ),
     consulta<{ socio_id: number; n: string }>(
-      `SELECT socio_id, count(*) AS n FROM beneficiarios_sepelio WHERE cooperativa_id = $cooperativaId AND alta_el <= $hasta GROUP BY socio_id`,
+      // Cuentan los adherentes que siguen al cierre del período.
+      `SELECT socio_id, count(*) AS n FROM beneficiarios_sepelio WHERE cooperativa_id = $cooperativaId AND alta_el <= $hasta AND (baja_el IS NULL OR baja_el >= $hasta) GROUP BY socio_id`,
       { cooperativaId, hasta: rango.hasta },
     ),
     // La última factura de cada servicio: contra ella se compara, y trae el consumo que quedó a favor.
@@ -287,6 +303,14 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
       if (lista.length === 0) continue;
       tramos = [];
       for (const m of lista) {
+        // Retirado este mes (cambio de medidor o baja): lo leído en el mes y el tramo hasta su lectura final.
+        if (m.retirado_el !== null && m.retirado_el <= rango.hasta) {
+          const leido = tramoDe(m);
+          if (leido) tramos.push(leido);
+          const desde = m.valor ?? m.ultima;
+          if (m.lectura_final !== null && desde !== null) tramos.push({ medidor: m.numero, anterior: desde, actual: m.lectura_final, factor: m.factor });
+          continue;
+        }
         const tramo = tramoDe(m);
         if (tramo) tramos.push(tramo);
         else {
@@ -308,8 +332,9 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
       consumoAFavor: previa && Number(previa.a_favor) > 0 ? previa.a_favor : undefined,
       cuadros,
       plan: plan ? { nombre: plan.nombre, precio: plan.precio } : undefined,
+      // El grupo familiar del socio: lo cuentan el sepelio y los servicios sociales.
       sepelio:
-        s.servicio === 'sepelio'
+        formaDeCobro(s.servicio) === 'adherentes'
           ? { adherentes: adherentesDe.get(s.socio_id) ?? 0 }
           : sepelio
             ? { adherentes: adherentesDe.get(s.socio_id) ?? 0, fechaAlta: sepelio.fecha_alta, fechaBaja: sepelio.fecha_baja }

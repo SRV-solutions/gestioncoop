@@ -1,9 +1,12 @@
 // Fase 1: el generador del padrón de prueba y las rutas de padrón y mapa.
+import { Op } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { MapaConexiones, Page, PadronResumen, SocioDetalle, SocioListado } from '../src/shared';
+import { estadoEmpaquetado, type ConexionFicha, type MapaConexiones, type Page, type PadronResumen, type SocioDetalle, type SocioListado } from '../src/shared';
 import { sequelize } from '../src/db';
 import { runInCooperativa } from '../src/lib/context';
-import { Conexion, Socio } from '../src/models';
+import { hoy } from '../src/lib/tarifas';
+import { Auditoria, Conexion, Plan, ServicioConexionModel, Socio } from '../src/models';
+import { sumarDias } from '../src/motor';
 import { callesInventadas } from '../src/seed/calles-inventadas';
 import { cargarPadron } from '../src/seed/cargar-padron';
 import callesDosDeMayo from '../src/seed/data/dosdemayo.json';
@@ -246,5 +249,83 @@ describe('API de padrón y mapa', () => {
     const cajero = await loginAs('caja@a.test');
     expect((await cajero.get('/api/v1/padron/socios')).status).toBe(200);
     expect((await cajero.get('/api/v1/mapa/conexiones')).status).toBe(403);
+  });
+
+  describe('sumarle a una conexión un servicio que va por plan', () => {
+    const HOY = hoy();
+    let conexionId: number;
+    let cloacas: Plan;
+    let internet: Plan;
+    const sumar = (cuerpo: Record<string, unknown>, quien = agent, conexion = conexionId) => quien.post(`/api/v1/padron/conexiones/${conexion}/servicios`).send(cuerpo);
+    const camposConError = async (cuerpo: Record<string, unknown>) => {
+      const res = await sumar(cuerpo);
+      expect(res.status).toBe(400);
+      return Object.keys(res.body.error.fields);
+    };
+
+    beforeAll(async () => {
+      await createUser({ cooperativaId: w.a.id, email: 'facturacion@a.test', roles: ['facturacion'] });
+      await runInCooperativa(w.a.id, async () => {
+        // Una conexión con agua y sin internet.
+        const conInternet = (await ServicioConexionModel.findAll({ where: { servicio: 'internet' }, attributes: ['conexionId'] })).map((s) => s.conexionId);
+        const conAgua = await ServicioConexionModel.findAll({ where: { servicio: 'agua', estado: 'activo' }, attributes: ['conexionId'] });
+        conexionId = conAgua.find((s) => !conInternet.includes(s.conexionId))!.conexionId;
+        cloacas = await Plan.create({ servicio: 'cloacas', nombre: 'Cloacas residencial', precio: '4500.00' });
+        internet = (await Plan.findOne({ where: { servicio: 'internet' } }))!;
+      });
+    });
+
+    it('queda activo, con su plan y su fecha de alta, y se ve en la ficha, el resumen y el mapa', async () => {
+      const res = await sumar({ servicio: 'cloacas', planId: cloacas.id, fechaAlta: HOY }, await loginAs('facturacion@a.test'));
+      expect(res.status).toBe(201);
+      const esperado = expect.objectContaining({ servicio: 'cloacas', plan: 'Cloacas residencial', estado: 'activo', fechaAlta: HOY, fechaBaja: null });
+      expect((res.body.data as ConexionFicha).servicios).toContainEqual(esperado);
+      expect(((await agent.get(`/api/v1/padron/conexiones/${conexionId}`)).body.data as ConexionFicha).servicios).toContainEqual(esperado);
+      expect(((await agent.get('/api/v1/padron/resumen')).body.data as PadronResumen).porServicio.cloacas).toBe(1);
+      const mapa = (await agent.get('/api/v1/mapa/conexiones')).body.data as MapaConexiones;
+      expect(estadoEmpaquetado(mapa.estados[mapa.ids.indexOf(conexionId)]!, 'cloacas')).toBe('activo');
+      const audit = await runInCooperativa(w.a.id, () => Auditoria.findOne({ where: { accion: 'alta_servicio' }, order: [['id', 'DESC']] }));
+      expect(audit).toMatchObject({ entidad: 'conexion', entidadId: String(conexionId), despuesJson: { servicio: 'cloacas', plan: 'Cloacas residencial', fechaAlta: HOY } });
+    });
+
+    it('sin fecha, el alta es hoy', async () => {
+      const res = await sumar({ servicio: 'internet', planId: internet.id });
+      expect(res.status).toBe(201);
+      expect((res.body.data as ConexionFicha).servicios).toContainEqual(expect.objectContaining({ servicio: 'internet', fechaAlta: HOY }));
+    });
+
+    it('no se suma dos veces el mismo servicio', async () => {
+      expect(await camposConError({ servicio: 'cloacas', planId: cloacas.id })).toEqual(['servicio']);
+    });
+
+    it('un servicio dado de baja se vuelve a dar de alta', async () => {
+      const ayer = sumarDias(HOY, -1);
+      await runInCooperativa(w.a.id, () => ServicioConexionModel.update({ estado: 'baja', fechaBaja: ayer }, { where: { conexionId, servicio: 'cloacas' } }));
+      const res = await sumar({ servicio: 'cloacas', planId: cloacas.id });
+      expect(res.status).toBe(201);
+      const deCloacas = (res.body.data as ConexionFicha).servicios.filter((s) => s.servicio === 'cloacas');
+      expect(deCloacas).toEqual([expect.objectContaining({ estado: 'activo', fechaAlta: HOY, fechaBaja: null })]);
+    });
+
+    it('pide un plan activo de ese mismo servicio', async () => {
+      const otra = await runInCooperativa(w.a.id, async () => (await ServicioConexionModel.findOne({ where: { servicio: 'energia', conexionId: { [Op.ne]: conexionId } } }))!.conexionId);
+      const en = (cuerpo: Record<string, unknown>) => sumar(cuerpo, agent, otra);
+      expect(Object.keys((await en({ servicio: 'cloacas' })).body.error.fields)).toEqual(['planId']);
+      expect(Object.keys((await en({ servicio: 'cloacas', planId: internet.id })).body.error.fields)).toEqual(['planId']);
+      await runInCooperativa(w.a.id, () => cloacas.update({ activo: false }));
+      expect(Object.keys((await en({ servicio: 'cloacas', planId: cloacas.id })).body.error.fields)).toEqual(['planId']);
+      await runInCooperativa(w.a.id, () => cloacas.update({ activo: true }));
+    });
+
+    it('no se suma con fecha futura (los servicios con medidor y el sepelio, en padron-gestion.test.ts)', async () => {
+      expect(await camposConError({ servicio: 'telefonia', planId: cloacas.id, fechaAlta: sumarDias(HOY, 1) })).toEqual(['fechaAlta']);
+    });
+
+    it('lo hacen administración y facturación; no caja, gerencia ni otra cooperativa', async () => {
+      const cuerpo = { servicio: 'cloacas', planId: cloacas.id };
+      expect((await sumar(cuerpo, await loginAs('caja@a.test'))).status).toBe(403);
+      expect((await sumar(cuerpo, await loginAs('demo@a.test'))).status).toBe(403);
+      expect((await sumar(cuerpo, await loginAs('admin@b.test'))).status).toBe(404);
+    });
   });
 });

@@ -31,6 +31,7 @@ export function TarifasPage() {
   /** Después de un cambio: se vuelven a pedir las tarifas y se descartan las simulaciones viejas. */
   const alCambiar = () => {
     void qc.invalidateQueries({ queryKey: ['tarifas'] });
+    void qc.invalidateQueries({ queryKey: ['me'] });
     qc.removeQueries({ queryKey: ['simulacion'] });
   };
 

@@ -4,7 +4,7 @@ import type { ConceptoDetalle, CuadroDetalle, FacturaCalculada, TarifasResumen }
 import { sequelize } from '../src/db';
 import { runInCooperativa } from '../src/lib/context';
 import { hoy } from '../src/lib/tarifas';
-import { Auditoria, Plan } from '../src/models';
+import { Auditoria, Cooperativa, Plan } from '../src/models';
 import { sumarDias } from '../src/motor';
 import { cargarTarifas } from '../src/seed/cargar-tarifas';
 import { TARIFAS_ARROYO_DEL_MONTE, TARIFAS_DOS_DE_MAYO } from '../src/seed/tarifas';
@@ -232,6 +232,59 @@ describe('planes y parámetros', () => {
     expect(audit).toMatchObject({ accion: 'cambiar_precio', antesJson: { precio: '26716.00' }, despuesJson: { precio: '28900.50' } });
     expect((await admin.put(`/api/v1/tarifas/planes/${planId}`).send({ precio: '-1' })).status).toBe(400);
     expect((await admin.put('/api/v1/tarifas/planes/999999').send({ precio: '1' })).status).toBe(404);
+  });
+
+  it('administración crea un plan, y el servicio queda entre los que presta la cooperativa', async () => {
+    const res = await admin.post('/api/v1/tarifas/planes').send({ servicio: 'cloacas', nombre: '  Cloacas residencial ', precio: '4500' });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ servicio: 'cloacas', nombre: 'Cloacas residencial', precio: '4500.00', activo: true, conexiones: 0 });
+    expect((await resumen()).planes).toContainEqual(expect.objectContaining({ servicio: 'cloacas', nombre: 'Cloacas residencial' }));
+    expect((await Cooperativa.findByPk(w.a.id))!.configJson.servicios).toEqual(['energia', 'agua', 'cloacas']);
+    const audit = await runInCooperativa(w.a.id, () => Auditoria.findOne({ where: { entidad: 'plan', entidadId: String(res.body.data.id) } }));
+    expect(audit).toMatchObject({ accion: 'crear', despuesJson: { servicio: 'cloacas', nombre: 'Cloacas residencial', precio: '4500.00' } });
+  });
+
+  it('un segundo plan del mismo servicio no repite el servicio en la lista', async () => {
+    expect((await admin.post('/api/v1/tarifas/planes').send({ servicio: 'cloacas', nombre: 'Cloacas comercial', precio: '9000' })).status).toBe(201);
+    expect((await Cooperativa.findByPk(w.a.id))!.configJson.servicios).toEqual(['energia', 'agua', 'cloacas']);
+  });
+
+  it('un plan pide un servicio que se cobre por plan, un nombre sin usar y un precio', async () => {
+    const camposConError = async (cuerpo: Record<string, unknown>) => {
+      const res = await admin.post('/api/v1/tarifas/planes').send(cuerpo);
+      expect(res.status).toBe(400);
+      return Object.keys(res.body.error.fields);
+    };
+    expect(await camposConError({ servicio: 'energia', nombre: 'Plan', precio: '1' })).toEqual(['servicio']);
+    expect(await camposConError({ servicio: 'gas', nombre: 'Plan', precio: '1' })).toEqual(['servicio']);
+    expect(await camposConError({ servicio: 'telefonia', nombre: ' ', precio: '1' })).toEqual(['nombre']);
+    expect(await camposConError({ servicio: 'telefonia', nombre: 'Línea fija', precio: '-5' })).toEqual(['precio']);
+    // Ya existe en ese servicio (no distingue mayúsculas); en otro servicio el mismo nombre sí se puede.
+    expect(await camposConError({ servicio: 'cloacas', nombre: 'cloacas RESIDENCIAL', precio: '1' })).toEqual(['nombre']);
+    expect((await admin.post('/api/v1/tarifas/planes').send({ servicio: 'telefonia', nombre: 'Cloacas residencial', precio: '1' })).status).toBe(201);
+  });
+
+  it('los planes de una cooperativa no aparecen en la otra, y solo administración los crea', async () => {
+    expect((await resumen(await loginAs('admin@b.test'))).planes).toEqual([]);
+    expect((await Cooperativa.findByPk(w.b.id))!.configJson.servicios).toEqual(['energia', 'agua']);
+    const facturacion = await loginAs('facturacion@a.test');
+    expect((await facturacion.post('/api/v1/tarifas/planes').send({ servicio: 'tv', nombre: 'TV', precio: '1' })).status).toBe(403);
+  });
+
+  it('con su primer cuadro, un servicio social pasa a estar entre los que presta la cooperativa', async () => {
+    const res = await admin.post('/api/v1/tarifas/cuadros').send({
+      servicio: 'banco_sangre',
+      categoria: null,
+      conSubsidio: false,
+      vigenteDesde: MANANA,
+      cargoFijo: '1500',
+      escalones: [{ desde: '0', hasta: null, precio: '700' }],
+    });
+    expect(res.status).toBe(201);
+    expect((await Cooperativa.findByPk(w.a.id))!.configJson.servicios).toContain('banco_sangre');
+    // Con categoría, no: los servicios por adherentes no la llevan.
+    const conCategoria = await admin.post('/api/v1/tarifas/cuadros').send({ ...NUEVO_CUADRO, servicio: 'nichos', vigenteDesde: MANANA });
+    expect(conCategoria.body.error.fields.categoria).toBe('Nichos y cementerio no lleva categoría');
   });
 
   it('los parámetros de mora y vencimiento se guardan por cooperativa', async () => {

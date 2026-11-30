@@ -1,9 +1,9 @@
-import { Gauge, MapPin, Route } from 'lucide-react';
+import { ArrowLeftRight, Gauge, MapPin, Pencil, Plus, Route } from 'lucide-react';
 import { CATEGORIA_ETIQUETA, formatDate, SERVICIO_ETIQUETA, type ConexionDetalle, type ServicioDetalle } from '@shared';
 import { EstadoServicioBadge, SERVICIO_ICON } from '../../components/servicios';
-import { Badge } from '../../components/ui';
+import { Badge, Button } from '../../components/ui';
 
-function Servicio({ s }: { s: ServicioDetalle }) {
+function Servicio({ s, alGestionar }: { s: ServicioDetalle; alGestionar?: () => void }) {
   const Icon = SERVICIO_ICON[s.servicio];
   const [colocado, ...anteriores] = s.medidores;
   const detalle = [s.categoria ? CATEGORIA_ETIQUETA[s.categoria] : null, s.plan].filter(Boolean).join(' · ');
@@ -17,6 +17,11 @@ function Servicio({ s }: { s: ServicioDetalle }) {
           <p className="font-semibold text-tinta">{SERVICIO_ETIQUETA[s.servicio]}</p>
           <EstadoServicioBadge estado={s.estado} />
           {s.tieneSubsidio && <Badge tone="marca">Con subsidio</Badge>}
+          {alGestionar && s.estado !== 'baja' && (
+            <button type="button" onClick={alGestionar} className="ml-auto min-h-11 px-2 text-sm font-semibold text-marca-texto underline">
+              Gestionar
+            </button>
+          )}
         </div>
         <p className="text-sm text-tinta-suave">
           {detalle && <>{detalle} · </>}Desde el {formatDate(s.fechaAlta)}
@@ -42,8 +47,19 @@ function Servicio({ s }: { s: ServicioDetalle }) {
   );
 }
 
+interface ConexionCardProps {
+  conexion: ConexionDetalle;
+  compact?: boolean;
+  /** Si vienen, la tarjeta ofrece sumar un servicio y editar el domicilio. */
+  alSumarServicio?: () => void;
+  alEditar?: () => void;
+  alCambiarTitular?: () => void;
+  /** Si viene, cada servicio ofrece cambiarlo, cortarlo o darlo de baja. */
+  alGestionar?: (servicioId: number) => void;
+}
+
 /** Una conexión con sus servicios y medidores. Se usa en la ficha del socio y en el panel del mapa. */
-export function ConexionCard({ conexion, compact }: { conexion: ConexionDetalle; compact?: boolean }) {
+export function ConexionCard({ conexion, compact, alSumarServicio, alEditar, alCambiarTitular, alGestionar }: ConexionCardProps) {
   return (
     <section className={compact ? '' : 'rounded-2xl border border-linea bg-superficie'}>
       <header className={compact ? 'pb-1' : 'border-b border-linea px-4 py-3'}>
@@ -66,9 +82,28 @@ export function ConexionCard({ conexion, compact }: { conexion: ConexionDetalle;
       </header>
       <ul className={compact ? 'divide-y divide-linea' : 'divide-y divide-linea px-4'}>
         {conexion.servicios.map((s) => (
-          <Servicio key={s.id} s={s} />
+          <Servicio key={s.id} s={s} alGestionar={alGestionar ? () => alGestionar(s.id) : undefined} />
         ))}
       </ul>
+      {(alSumarServicio || alEditar) && (
+        <div className={compact ? 'flex flex-wrap gap-2 pt-2' : 'flex flex-wrap gap-2 border-t border-linea px-4 py-3'}>
+          {alSumarServicio && (
+            <Button variant="secondary" icon={Plus} onClick={alSumarServicio}>
+              Sumar un servicio
+            </Button>
+          )}
+          {alEditar && (
+            <Button variant="secondary" icon={Pencil} onClick={alEditar}>
+              Editar domicilio
+            </Button>
+          )}
+          {alCambiarTitular && (
+            <Button variant="ghost" icon={ArrowLeftRight} onClick={alCambiarTitular}>
+              Cambiar titular
+            </Button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -17,14 +17,41 @@ export function setSessionLostHandler(fn: () => void) {
   onSessionLost = fn;
 }
 
+/** Lo avisa la pantalla de bloqueo: el servidor contestó que la sesión está bloqueada. */
+let onBloqueo: (() => void) | null = null;
+export function setBloqueoHandler(fn: (() => void) | null) {
+  onBloqueo = fn;
+}
+
+/**
+ * Con la pantalla bloqueada, los pedidos esperan a que se desbloquee: no fallan, así lo que estaba
+ * en pantalla no se pierde. Bloquear, desbloquear y salir pasan igual.
+ */
+let pausa: Promise<void> | null = null;
+let soltar: (() => void) | null = null;
+const PASAN_CON_BLOQUEO = ['/auth/bloquear', '/auth/desbloquear', '/auth/logout'];
+export function pausarPedidos() {
+  pausa ??= new Promise((resolver) => (soltar = resolver));
+}
+export function reanudarPedidos() {
+  soltar?.();
+  pausa = null;
+  soltar = null;
+}
+
 /**
  * Renueva el token de acceso con el token de renovación (cookie). Un solo pedido aunque fallen
- * varios a la vez. Cada renovación suma otros 30 días de sesión.
+ * varios a la vez. Cada renovación vuelve a contar el plazo de la sesión (más corto en la oficina).
  */
 export function refreshSession(): Promise<boolean> {
   if (!refreshing) {
     refreshing = fetch('/api/v1/auth/refresh', { method: 'POST', credentials: 'include' })
-      .then((r) => r.ok)
+      .then(async (r) => {
+        if (r.ok) return true;
+        const json = (await r.json().catch(() => null)) as ApiResponse<unknown> | null;
+        if (json?.error?.code === 'sesion_bloqueada') onBloqueo?.();
+        return false;
+      })
       .catch(() => false)
       .finally(() => {
         setTimeout(() => (refreshing = null), 0);
@@ -53,10 +80,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   };
 
+  if (pausa && !PASAN_CON_BLOQUEO.includes(path)) await pausa;
   const isAuthCall = path.startsWith('/auth/');
   let { res, json } = await doFetch();
-  if (res.status === 401 && !isAuthCall && json?.error?.code === 'token_expired' && (await refreshSession())) {
-    ({ res, json } = await doFetch());
+  if (res.status === 401 && !isAuthCall && json?.error?.code === 'token_expired') {
+    if (await refreshSession()) ({ res, json } = await doFetch());
+    // La sesión estaba bloqueada: espera a que se desbloquee y vuelve a intentar.
+    else if (pausa) return request<T>(method, path, body);
   }
   if (!res.ok || !json || json.error) {
     if (res.status === 401 && !isAuthCall) onSessionLost?.();

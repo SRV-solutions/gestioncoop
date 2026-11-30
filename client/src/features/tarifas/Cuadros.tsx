@@ -10,6 +10,8 @@ import {
   formatDate,
   formatMoney,
   formatPrecio,
+  formaDeCobro,
+  SERVICIO_ETIQUETA,
   SERVICIOS_CON_CUADRO,
   UNIDAD_SERVICIO,
   type Categoria,
@@ -19,6 +21,7 @@ import {
   type TarifasResumen,
 } from '@shared';
 import { api, ApiError, errorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { cn } from '../../lib/cn';
 import { Confirm, Modal } from '../../components/Modal';
 import { SERVICIO_CORTO, SERVICIO_ICON } from '../../components/servicios';
@@ -77,8 +80,13 @@ function categoriasLibres(servicio: ServicioConCuadro, usadas: string[]): Opcion
 }
 
 export function Cuadros({ datos, puedeEditar, alCambiar }: Props) {
+  const { me } = useAuth();
+  const presta = me?.cooperativa?.servicios ?? [];
   const conCuadros = SERVICIOS_CON_CUADRO.filter((s) => datos.cuadros.some((c) => c.servicio === s));
   const [servicio, setServicio] = useState<ServicioConCuadro>(conCuadros[0] ?? 'energia');
+  // Los que presta o ya tienen cuadro, y el que se acaba de elegir para cargarle el primero.
+  const visibles = SERVICIOS_CON_CUADRO.filter((s) => presta.includes(s) || conCuadros.includes(s) || s === servicio);
+  const otros = SERVICIOS_CON_CUADRO.filter((s) => !visibles.includes(s));
   const [dialogo, setDialogo] = useState<{ base: CuadroDetalle | null; grupo: Grupo | null } | null>(null);
   const [aBorrar, setABorrar] = useState<CuadroDetalle | null>(null);
 
@@ -98,7 +106,7 @@ export function Cuadros({ datos, puedeEditar, alCambiar }: Props) {
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Servicio" className="flex flex-wrap gap-2">
-          {(conCuadros.length ? conCuadros : SERVICIOS_CON_CUADRO).map((s) => {
+          {visibles.map((s) => {
             const Icon = SERVICIO_ICON[s];
             return (
               <button
@@ -117,7 +125,17 @@ export function Cuadros({ datos, puedeEditar, alCambiar }: Props) {
             );
           })}
         </div>
-        {puedeEditar && servicio !== 'sepelio' && libres.length > 0 && (
+        {puedeEditar && otros.length > 0 && (
+          <SelectField label="Otro servicio" className="w-auto" value="" onChange={(e) => e.target.value && setServicio(e.target.value as ServicioConCuadro)}>
+            <option value="">Sumar un servicio…</option>
+            {otros.map((s) => (
+              <option key={s} value={s}>
+                {SERVICIO_ETIQUETA[s]}
+              </option>
+            ))}
+          </SelectField>
+        )}
+        {puedeEditar && formaDeCobro(servicio) !== 'adherentes' && libres.length > 0 && (
           <Button variant="secondary" icon={Plus} onClick={() => setDialogo({ base: null, grupo: null })}>
             Agregar categoría
           </Button>
@@ -273,7 +291,7 @@ function TablaCuadro({
   apagado?: boolean;
 }) {
   const unidad = UNIDAD_SERVICIO[servicio];
-  const esSepelio = servicio === 'sepelio';
+  const esSepelio = formaDeCobro(servicio) === 'adherentes';
   return (
     <dl className={cn('divide-y divide-linea/70 px-5 py-2', apagado && 'text-tinta-suave')}>
       <div className="flex items-baseline justify-between gap-4 py-2">
@@ -332,7 +350,7 @@ interface DialogProps {
 
 function CuadroDialog({ servicio, base, hoy, libres, onClose, onSaved }: DialogProps) {
   const unidad = UNIDAD_SERVICIO[servicio];
-  const esSepelio = servicio === 'sepelio';
+  const esSepelio = formaDeCobro(servicio) === 'adherentes';
   const minimo = base ? diaSiguiente(base.vigenteDesde) : undefined;
   const sugerida = mesQueViene(hoy);
 
@@ -408,7 +426,9 @@ function CuadroDialog({ servicio, base, hoy, libres, onClose, onSaved }: DialogP
   // Errores de escalones: la API los devuelve como `escalones` o `escalones.2.precio`.
   const errorEscalones = Object.entries(errores).find(([campo]) => campo.startsWith('escalones'))?.[1];
   const errorGeneral = guardar.isError && !Object.keys(errores).length ? errorMessage(guardar.error) : null;
-  const titulo = base ? `Nueva versión · ${nombreDe({ categoria: base.categoria, conSubsidio: base.conSubsidio }, servicio, false)}` : `Agregar categoría · ${SERVICIO_CORTO[servicio]}`;
+  const titulo = base
+    ? `Nueva versión · ${nombreDe({ categoria: base.categoria, conSubsidio: base.conSubsidio }, servicio, false)}`
+    : `${esSepelio ? 'Primer cuadro' : 'Agregar categoría'} · ${SERVICIO_CORTO[servicio]}`;
 
   return (
     <Modal
@@ -417,7 +437,9 @@ function CuadroDialog({ servicio, base, hoy, libres, onClose, onSaved }: DialogP
       description={
         base
           ? `La tarifa actual queda cerrada el día anterior a la fecha que elijas. Las facturas ya emitidas no cambian.`
-          : 'Definí la cuota fija y los escalones de la categoría nueva.'
+          : esSepelio
+            ? 'Definí la cuota del titular y la de cada adherente del grupo familiar.'
+            : 'Definí la cuota fija y los escalones de la categoría nueva.'
       }
       onClose={onClose}
       footer={

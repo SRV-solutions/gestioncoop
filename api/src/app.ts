@@ -19,6 +19,7 @@ import { facturacionRouter } from './modules/facturacion.routes';
 import { integridadRouter } from './modules/integridad.routes';
 import { lecturasRouter } from './modules/lecturas.routes';
 import { mapaRouter, planoRouter } from './modules/mapa.routes';
+import { padronGestionRouter } from './modules/padron-gestion.routes';
 import { padronRouter } from './modules/padron.routes';
 import { notificacionesPagoRouter, publicoRouter } from './modules/publico.routes';
 import { cortesRouter, reclamosRouter } from './modules/reclamos.routes';
@@ -62,6 +63,7 @@ export function createApp() {
   api.use('/cooperativas', cooperativasRouter);
   api.use('/mi-cooperativa', miCooperativaRouter);
   api.use('/padron', padronRouter);
+  api.use('/padron', padronGestionRouter);
   api.use('/mapa', mapaRouter);
   api.use('/plano', planoRouter);
   api.use('/tarifas', tarifasRouter);

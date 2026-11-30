@@ -1,7 +1,7 @@
 // Vocabulario de la caja (Fase 5), compartido entre la API y el client: apertura y cierre con
 // arqueo, cobros en el mostrador, recibos y venta de productos.
 import { z } from 'zod';
-import type { ServicioConexion } from './padron';
+import type { ServicioConexion } from './servicios';
 
 /* ───────────────────────── Dinero sin decimales flotantes ───────────────────────── */
 

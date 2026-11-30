@@ -2,13 +2,13 @@
 // vivo) y los filtros puestos. Es una cuenta sobre columnas: con 10.000 casas tarda milisegundos,
 // así que se rehace entera con cada filtro y con cada dato nuevo (SPEC 6.10).
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { estadoEmpaquetado, peorSituacion, SERVICIOS_CONEXION, SITUACIONES, situacionDe, type MapaCapas, type MapaConexiones, type MapaLecturas, type ServicioConexion, type Situacion } from '@shared';
+import { estadoEmpaquetado, peorSituacion, SERVICIOS_CONEXION, SERVICIOS_DE_RED, SITUACIONES, situacionDe, type MapaCapas, type MapaConexiones, type MapaLecturas, type ServicioConexion, type ServicioDeRed, type Situacion } from '@shared';
 import type { DatosMapa } from './casas';
 
 /** Qué cuenta el color de las casas. */
 export type Modo = 'situacion' | 'lecturas';
-export type FiltroServicio = 'todos' | 'energia' | 'agua' | 'internet' | 'tv';
-export const FILTROS_SERVICIO: FiltroServicio[] = ['todos', 'energia', 'agua', 'internet', 'tv'];
+export type FiltroServicio = 'todos' | ServicioDeRed;
+export const FILTROS_SERVICIO: FiltroServicio[] = ['todos', ...SERVICIOS_DE_RED];
 export type Calor = 'no' | 'deuda' | 'consumo';
 
 export interface Filtros {

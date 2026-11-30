@@ -1,5 +1,5 @@
 // Íconos y etiquetas de servicios y estados, para que se vean igual en el padrón, el mapa y el ingreso.
-import { Droplets, Flame, HeartHandshake, Tv, Wifi, Zap, type LucideIcon } from 'lucide-react';
+import { Ambulance, Droplets, Flame, Flower2, HeartHandshake, HeartPulse, Phone, Tv, Waves, Wifi, Zap, type LucideIcon } from 'lucide-react';
 import { ESTADO_SERVICIO_ETIQUETA, SERVICIO_ETIQUETA, type EstadoServicio, type Servicio } from '@shared';
 import { cn } from '../lib/cn';
 import { Badge } from './ui';
@@ -10,6 +10,11 @@ export const SERVICIO_ICON: Record<Servicio, LucideIcon> = {
   internet: Wifi,
   tv: Tv,
   sepelio: HeartHandshake,
+  cloacas: Waves,
+  telefonia: Phone,
+  emergencias: Ambulance,
+  banco_sangre: HeartPulse,
+  nichos: Flower2,
   gas: Flame,
 };
 
@@ -20,6 +25,11 @@ export const SERVICIO_CORTO: Record<Servicio, string> = {
   internet: 'Internet',
   tv: 'TV',
   sepelio: 'Sepelio',
+  cloacas: 'Cloacas',
+  telefonia: 'Teléfono',
+  emergencias: 'Ambulancia',
+  banco_sangre: 'Banco de sangre',
+  nichos: 'Nichos',
   gas: 'Gas',
 };
 

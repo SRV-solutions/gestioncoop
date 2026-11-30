@@ -173,10 +173,9 @@ describe('ingreso del socio con los datos de su factura', () => {
     expect(res.body.data.user).toMatchObject({ email: null, roles: ['socio'] });
     expect((await agente.get('/api/v1/socio/inicio')).body.data.socio.numero).toBe(datos.numero);
 
-    // La sesión del socio dura 3 meses (la del personal, uno) y se renueva sola.
+    // La sesión del socio dura 3 meses (la del personal de oficina, 2 horas: ver sesiones.test.ts) y se renueva sola.
     const dias = async (id: number) => Number((await sql<{ d: string }>(`SELECT round(EXTRACT(EPOCH FROM (max(expira_el) - now())) / 86400) AS d FROM sesiones WHERE usuario_id = :id`, { id }))[0]!.d);
     expect(await dias(res.body.data.user.id)).toBe(90);
-    expect(await dias(w.adminA.id)).toBe(30);
     expect((await agente.post('/api/v1/auth/refresh')).status).toBe(200);
     expect(await dias(res.body.data.user.id)).toBe(90);
 

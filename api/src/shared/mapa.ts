@@ -2,10 +2,10 @@
 // cada casa, las capas (deuda, consumo, reclamos, cortes, lecturas en vivo), la ficha de una
 // conexión y el resumen de un área dibujada.
 import { z } from 'zod';
-import { CATEGORIAS, SERVICIOS_CONEXION, type Categoria, type ConexionFicha, type EstadoServicio, type ServicioConexion } from './padron';
+import { CATEGORIAS, type Categoria, type ConexionFicha, type EstadoServicio } from './padron';
+import { SERVICIOS_CONEXION, type ServicioConexion, type ServicioMedido } from './servicios';
 import type { EstadoReclamo, Prioridad, ServicioCorte, ServicioReclamo } from './reclamos';
 import type { FormatoInforme } from './tablero';
-import type { ServicioMedido } from './tarifas';
 
 /* ───────────────────────── Situación: el color de cada casa ───────────────────────── */
 

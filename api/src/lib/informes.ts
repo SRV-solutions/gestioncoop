@@ -30,6 +30,7 @@ import {
   type InformeDatos,
   type MedioPago,
   type Novedad,
+  SERVICIOS_CONEXION,
   type ServicioConexion,
   type ServicioMedido,
   type TipoComprobante,
@@ -408,7 +409,6 @@ async function padron(s: Seleccion): Promise<Tabla> {
      ORDER BY s.numero, cx.numero`,
     { cooperativaId: requireCooperativaId(), servicio: f.servicio, zonaId: f.zonaId },
   );
-  const ORDEN: ServicioConexion[] = ['energia', 'agua', 'internet', 'tv', 'sepelio'];
   return {
     columnas: [
       col('socio', 'Socio', 'entero', 6),
@@ -424,7 +424,7 @@ async function padron(s: Seleccion): Promise<Tabla> {
       col('email', 'Email', 'texto', 18),
     ],
     filas: filas.map((x) => {
-      const servicios = [...(x.servicios ?? [])].sort((a, b) => ORDEN.indexOf(a.servicio) - ORDEN.indexOf(b.servicio));
+      const servicios = [...(x.servicios ?? [])].sort((a, b) => SERVICIOS_CONEXION.indexOf(a.servicio) - SERVICIOS_CONEXION.indexOf(b.servicio));
       const energia = servicios.find((v) => v.servicio === 'energia');
       return [
         x.numero,

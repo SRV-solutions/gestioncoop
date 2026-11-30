@@ -3,27 +3,21 @@ import { col, fn, Op, QueryTypes } from 'sequelize';
 import { z } from 'zod';
 import {
   SERVICIOS_CONEXION,
-  type ConexionDetalle,
-  type ConexionFicha,
   type Page,
   type PadronResumen,
   type ServicioConexion,
-  type SocioDetalle,
   type SocioListado,
 } from '../shared';
 import { sequelize } from '../db';
-import { BeneficiarioSepelio, Conexion, Medidor, Plan, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
+import { Conexion, ServicioConexionModel, Socio, Zona } from '../models';
 import { condicionDeBusqueda } from '../lib/busqueda';
 import { idParam, notFound, ok, parse } from '../lib/errors';
+import { detalleSocio, fichaDeConexion } from '../lib/padron';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
 
 export const padronRouter = Router();
 padronRouter.use(requireRole('admin', 'gerencia', 'facturacion', 'cajero'));
-
-const ORDEN_SERVICIOS = new Map<string, number>(SERVICIOS_CONEXION.map((s, i) => [s, i]));
-const ordenarServicios = <T extends { servicio: string }>(lista: T[]): T[] =>
-  [...lista].sort((a, b) => (ORDEN_SERVICIOS.get(a.servicio) ?? 9) - (ORDEN_SERVICIOS.get(b.servicio) ?? 9));
 
 /* ───────────────────────── Resumen ───────────────────────── */
 
@@ -124,89 +118,12 @@ padronRouter.get('/socios', async (req, res) => {
 
 /* ───────────────────────── Fichas ───────────────────────── */
 
-export const CON_SERVICIOS = [
-  { model: Zona, as: 'zona' },
-  { model: Ruta, as: 'ruta' },
-  {
-    model: ServicioConexionModel,
-    as: 'servicios',
-    include: [
-      { model: Plan, as: 'plan' },
-      { model: Medidor, as: 'medidores' },
-    ],
-  },
-];
-
-export function toConexionDetalle(c: Conexion): ConexionDetalle {
-  return {
-    id: c.id,
-    numero: c.numero,
-    direccion: c.direccion,
-    zona: c.zona?.nombre ?? null,
-    tipoZona: c.zona?.tipo ?? null,
-    ruta: c.ruta?.nombre ?? null,
-    ordenRuta: c.ordenRuta,
-    lat: c.lat != null ? Number(c.lat) : null,
-    lng: c.lng != null ? Number(c.lng) : null,
-    servicios: ordenarServicios(c.servicios ?? []).map((s) => ({
-      id: s.id,
-      servicio: s.servicio,
-      categoria: s.categoria,
-      plan: s.plan?.nombre ?? null,
-      estado: s.estado,
-      fechaAlta: s.fechaAlta,
-      fechaBaja: s.fechaBaja,
-      tieneSubsidio: s.tieneSubsidio,
-      // Primero el medidor colocado; después los retirados, del más nuevo al más viejo.
-      medidores: [...(s.medidores ?? [])]
-        .sort((a, b) => (a.retiradoEl ? 1 : 0) - (b.retiradoEl ? 1 : 0) || b.instaladoEl.localeCompare(a.instaladoEl))
-        .map((m) => ({ id: m.id, numero: m.numero, tipo: m.tipo, factorMult: m.factorMult, instaladoEl: m.instaladoEl, retiradoEl: m.retiradoEl })),
-    })),
-  };
-}
-
-/** Ficha completa de un socio: datos, conexiones con sus servicios y medidores, y adherentes de sepelio. */
-export async function detalleSocio(id: number): Promise<(SocioDetalle & { facturaDigital: boolean }) | null> {
-  const socio = await Socio.findByPk(id, {
-    include: [
-      { model: Conexion, as: 'conexiones', include: CON_SERVICIOS },
-      { model: BeneficiarioSepelio, as: 'beneficiarios' },
-    ],
-  });
-  if (!socio) return null;
-  return {
-    id: socio.id,
-    numero: socio.numero,
-    nombre: socio.nombre,
-    tipoDoc: socio.tipoDoc,
-    nroDoc: socio.nroDoc,
-    condicionIva: socio.condicionIva,
-    email: socio.email,
-    telefono: socio.telefono,
-    estado: socio.estado,
-    conexiones: [...(socio.conexiones ?? [])].sort((a, b) => a.numero - b.numero).map(toConexionDetalle),
-    beneficiarios: [...(socio.beneficiarios ?? [])]
-      .sort((a, b) => a.altaEl.localeCompare(b.altaEl))
-      .map((b) => ({ id: b.id, nombre: b.nombre, nroDoc: b.nroDoc, parentesco: b.parentesco, altaEl: b.altaEl })),
-    facturaDigital: socio.facturaDigital,
-  };
-}
-
 padronRouter.get('/socios/:id', async (req, res) => {
   const body = await detalleSocio(idParam(req));
   if (!body) throw notFound('No encontramos ese socio');
   ok(res, body);
 });
 
-/** Ficha corta de una conexión (la abre el mapa al tocar una casa). */
 padronRouter.get('/conexiones/:id', async (req, res) => {
-  const conexion = await Conexion.findByPk(idParam(req), {
-    include: [...CON_SERVICIOS, { model: Socio, as: 'socio', attributes: ['id', 'numero', 'nombre'] }],
-  });
-  if (!conexion || !conexion.socio) throw notFound('No encontramos esa conexión');
-  const body: ConexionFicha = {
-    ...toConexionDetalle(conexion),
-    socio: { id: conexion.socio.id, numero: conexion.socio.numero, nombre: conexion.socio.nombre },
-  };
-  ok(res, body);
+  ok(res, await fichaDeConexion(idParam(req)));
 });

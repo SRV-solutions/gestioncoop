@@ -1,16 +1,20 @@
 import { Router } from 'express';
-import { col, fn, Op, type Transaction } from 'sequelize';
+import { col, fn, Op, where, type Transaction } from 'sequelize';
 import {
   conceptoFinSchema,
   conceptoNuevoSchema,
   cuadroNuevoSchema,
   parametrosFacturacionSchema,
+  planNuevoSchema,
   planPrecioSchema,
-  SERVICIOS_MEDIDOS,
+  SERVICIOS,
+  esMedido,
+  formaDeCobro,
   simulacionSchema,
   nombreDeMes,
   type EntradaFactura,
   type PlanDetalle,
+  type Servicio,
   type TarifasResumen,
 } from '../shared';
 import { sequelize } from '../db';
@@ -110,8 +114,10 @@ tarifasRouter.post('/cuadros', soloAdmin, async (req, res) => {
       { transaction },
     );
     await writeAudit({ accion: 'crear', entidad: 'cuadro_tarifario', entidadId: cuadro.id, antes: ultimo ? { reemplazaA: ultimo.id } : null, despues: input, transaction });
+    await sumarAPrestados(input.servicio, transaction);
     return cuadro.id;
   });
+  clearCooperativaCache();
 
   const creado = await CuadroTarifario.findByPk(id, { include: [CON_ESCALONES] });
   ok(res, toCuadro(creado!), 201);
@@ -135,6 +141,15 @@ tarifasRouter.delete('/cuadros/:id', soloAdmin, async (req, res) => {
   });
   ok(res, { ok: true });
 });
+
+/** Con su primer cuadro o plan, el servicio pasa a ser uno de los que presta la cooperativa. */
+async function sumarAPrestados(servicio: Servicio, transaction: Transaction): Promise<void> {
+  const coop = await Cooperativa.findByPk(requireCooperativaId(), { transaction });
+  const prestados = coop!.configJson.servicios ?? [];
+  if (prestados.includes(servicio)) return;
+  coop!.configJson = { ...coop!.configJson, servicios: SERVICIOS.filter((s) => s === servicio || prestados.includes(s)) };
+  await coop!.save({ transaction });
+}
 
 /* ───────────────────────── Conceptos ───────────────────────── */
 
@@ -202,6 +217,22 @@ tarifasRouter.delete('/conceptos/:id', soloAdmin, async (req, res) => {
 
 /* ───────────────────────── Planes y parámetros ───────────────────────── */
 
+tarifasRouter.post('/planes', soloAdmin, async (req, res) => {
+  const input = parse(planNuevoSchema, req.body);
+  const repetido = await Plan.findOne({ where: { servicio: input.servicio, [Op.and]: where(fn('lower', col('nombre')), input.nombre.toLowerCase()) } });
+  if (repetido) throw badRequest('Revisá los datos marcados', { nombre: 'Ya hay un plan con ese nombre para ese servicio' });
+
+  const planId = await sequelize.transaction(async (transaction) => {
+    const plan = await Plan.create(input, { transaction });
+    await plan.reload({ transaction });
+    await sumarAPrestados(input.servicio, transaction);
+    await writeAudit({ accion: 'crear', entidad: 'plan', entidadId: plan.id, antes: null, despues: { servicio: plan.servicio, nombre: plan.nombre, precio: plan.precio }, transaction });
+    return plan.id;
+  });
+  clearCooperativaCache();
+  ok(res, (await listarPlanes()).find((p) => p.id === planId), 201);
+});
+
 tarifasRouter.put('/planes/:id', soloAdmin, async (req, res) => {
   const { precio } = parse(planPrecioSchema, req.body);
   const plan = await Plan.findByPk(idParam(req));
@@ -234,11 +265,11 @@ tarifasRouter.post('/simular', async (req, res) => {
   const s = parse(simulacionSchema, req.body);
   const [anio, mes] = (s.periodo ?? hoy().slice(0, 7)).split('-').map(Number) as [number, number];
   const rango = mesCompleto(anio, mes);
-  const medido = (SERVICIOS_MEDIDOS as readonly string[]).includes(s.servicio);
+  const medido = esMedido(s.servicio);
   if (medido && s.consumo === undefined) throw badRequest('Revisá los datos marcados', { consumo: 'Escribí el consumo' });
 
   let plan: EntradaFactura['plan'];
-  if (s.servicio === 'internet' || s.servicio === 'tv') {
+  if (formaDeCobro(s.servicio) === 'plan') {
     const elegido = s.planId ? await Plan.findOne({ where: { id: s.planId, servicio: s.servicio } }) : null;
     if (!elegido) throw badRequest('Revisá los datos marcados', { planId: 'Elegí un plan' });
     plan = { nombre: elegido.nombre, precio: elegido.precio };
@@ -254,7 +285,7 @@ tarifasRouter.post('/simular', async (req, res) => {
     cuadros,
     conceptos,
     plan,
-    sepelio: s.servicio === 'sepelio' || s.adherentes !== null ? { adherentes: s.adherentes ?? 0 } : undefined,
+    sepelio: formaDeCobro(s.servicio) === 'adherentes' || s.adherentes !== null ? { adherentes: s.adherentes ?? 0 } : undefined,
     deudaVencida: s.deuda ? [{ referencia: 'de la factura anterior', saldo: s.deuda.saldo, venceEl: sumarDias(rango.hasta, -s.deuda.dias) }] : undefined,
     fechaEmision: rango.hasta,
     parametros,

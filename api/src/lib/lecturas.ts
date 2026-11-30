@@ -88,7 +88,10 @@ export async function puntosDeLectura(filtro: Filtro = {}): Promise<Punto[]> {
     `SELECT m.id AS medidor_id, m.numero AS medidor, m.digitos, m.factor_mult AS factor, sc.servicio, p.id AS periodo_id,
             c.id AS conexion_id, c.numero AS conexion_numero, c.direccion, c.orden_ruta, c.ruta_id, r.nombre AS ruta, c.lat, c.lng,
             s.id AS socio_id, s.nombre AS titular,
-            ant.valor AS anterior, ant.tomada_el AS anterior_el, prom.promedio,
+            -- sin lecturas todavía, la anterior es la de colocación del medidor (si se cargó)
+            COALESCE(ant.valor, m.lectura_inicial) AS anterior,
+            CASE WHEN ant.valor IS NOT NULL THEN ant.tomada_el WHEN m.lectura_inicial IS NOT NULL THEN m.instalado_el::timestamptz END AS anterior_el,
+            prom.promedio,
             l.id AS lectura_id, l.uuid_dispositivo AS uuid, l.valor, l.consumo, l.tipo, l.motivo, l.novedad, l.anomalia, l.nota,
             l.tiene_foto, l.tomada_el, l.revisada_el, u.nombre AS operario,
             count(*) OVER () AS total

@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { Op, QueryTypes } from 'sequelize';
-import { accesoSocioSchema, avanceTutorialesSchema, cooperativaActivaSchema, demoLoginSchema, loginSchema, mismoDocumento, SIN_TUTORIALES, subdominioSchema, type LoginContext, type Rol } from '../shared';
+import { accesoSocioSchema, avanceTutorialesSchema, cooperativaActivaSchema, demoLoginSchema, desbloqueoSchema, loginSchema, mismoDocumento, SIN_TUTORIALES, subdominioSchema, type LoginContext, type Rol } from '../shared';
 import { config } from '../config';
 import { sequelize } from '../db';
 import { Conexion, Cooperativa, IntentoAccesoSocio, RolUsuario, Socio, Usuario } from '../models';
@@ -11,7 +11,7 @@ import { runInCooperativa, runUnscoped } from '../lib/context';
 import { findCooperativaBySubdominio, subdominioOf, toCooperativaPublica } from '../lib/cooperativas';
 import { conflict, HttpError, notFound, ok, parse, unauthorized } from '../lib/errors';
 import { dummyHash, hashPassword, randomToken, verifyPassword } from '../lib/security';
-import { buildMe, canSignIn, endSession, findUserForAuth, refreshSession, setActiveCooperativa, startSession } from '../lib/session';
+import { bloquearSesion, buildMe, canSignIn, desbloquearSesion, endSession, findUserForAuth, refreshSession, setActiveCooperativa, startSession } from '../lib/session';
 // (findUserForAuth busca en todas las cooperativas: solo se usa con el email que la persona escribe para entrar)
 import { authenticate, requireSuperadmin } from '../middlewares/auth';
 
@@ -186,6 +186,17 @@ authRouter.post('/demo', sessionLimiter, async (req, res) => {
 
 authRouter.post('/refresh', sessionLimiter, async (req, res) => {
   ok(res, await buildMe(await refreshSession(req, res)));
+});
+
+/** La pantalla se bloqueó por inactividad. Va con la cookie de renovación: el acceso puede haber vencido. */
+authRouter.post('/bloquear', sessionLimiter, async (req, res) => {
+  await bloquearSesion(req);
+  ok(res, { ok: true });
+});
+
+authRouter.post('/desbloquear', loginLimiter, async (req, res) => {
+  const { password } = parse(desbloqueoSchema, req.body);
+  ok(res, await buildMe(await desbloquearSesion(req, res, password)));
 });
 
 authRouter.post('/logout', async (req, res) => {
