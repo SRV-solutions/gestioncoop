@@ -7,7 +7,7 @@ import {
   type InferCreationAttributes,
   type NonAttribute,
 } from 'sequelize';
-import type { AvanceTutoriales, ConfigCooperativa, Rol, TemaCooperativa } from '../shared';
+import type { AvanceTutoriales, ConfigCooperativa, PreciosServicio, Rol, TemaCooperativa } from '../shared';
 import { sequelize } from '../db';
 
 /* ───────────────────────── Cooperativa (el "tenant") ───────────────────────── */
@@ -203,13 +203,18 @@ CooperativaImagen.init(
 
 /* ───────────────────────── Comisión de SRV ───────────────────────── */
 
-/** Lo que SRV cobra por cada factura que emite la cooperativa, desde una fecha. */
+/**
+ * Lo que SRV cobra por cada factura que emite la cooperativa, desde una fecha: un porcentaje del total
+ * más un fijo, que puede ser distinto para cada servicio.
+ */
 export class ComisionSrv extends Model<InferAttributes<ComisionSrv>, InferCreationAttributes<ComisionSrv>> {
   declare id: CreationOptional<number>;
   declare cooperativaId: number;
   declare desde: string;
   declare porcentaje: string;
   declare fijoPorFactura: CreationOptional<string>;
+  /** El fijo propio de cada servicio; el que no figura paga `fijoPorFactura`. */
+  declare preciosServicio: CreationOptional<PreciosServicio>;
   declare nota: CreationOptional<string | null>;
   declare cargadoPor: CreationOptional<number | null>;
   declare creadoEl: CreationOptional<Date>;
@@ -223,6 +228,7 @@ ComisionSrv.init(
     desde: { type: DataTypes.DATEONLY, allowNull: false },
     porcentaje: { type: DataTypes.DECIMAL(6, 3), allowNull: false },
     fijoPorFactura: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    preciosServicio: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
     nota: { type: DataTypes.STRING(200), allowNull: true },
     cargadoPor: { type: DataTypes.INTEGER, allowNull: true },
     creadoEl: DataTypes.DATE,

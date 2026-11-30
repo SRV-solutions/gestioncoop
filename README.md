@@ -504,21 +504,27 @@ cuadrado (512 px, tomando el centro) antes de mandarla; aparece en la pantalla d
   `api/src/seed/data/marcas` y el seed lo carga si la cooperativa no tiene uno: la parte «AyE» como isotipo de la app y
   el logo completo para la factura.
 
-## Panel de SRV: comisión y diseño de la factura
+## Panel de SRV: precios y diseño de la factura
 
 El superadmin (SRV) ve en **Cooperativas** (`/superadmin`) cuánto le cobra a cada cooperativa en el mes, y en
-**Comisión y factura** (`/superadmin/cooperativas/<id>`) maneja las dos cosas de cada una.
+**Precios y factura** (`/superadmin/cooperativas/<id>`) maneja las dos cosas de cada una.
 
-**Comisión por factura** (`api/src/lib/srv.ts`, tabla `comisiones_srv`):
+**Lo que cobra SRV por factura** (`api/src/lib/srv.ts`, tabla `comisiones_srv`):
 
-- Un porcentaje de cada factura que emite la cooperativa (la propuesta inicial es **0,8 %**) y, si se quiere, un
-  monto fijo por factura. Se cambia cuando se quiera (1 %, 0,5 %…).
-- Va por **vigencias**, como las tarifas: un cambio rige desde una fecha (hoy o más adelante) y cada factura paga la
-  comisión que regía el día en que se emitió. Una comisión que todavía no rige se puede borrar; las que ya rigieron
-  quedan en el historial. Cada cambio queda en la auditoría.
-- Cuentan las facturas y notas de débito emitidas. Las **notas de crédito descuentan** el porcentaje de lo que acreditan
-  (el fijo no se devuelve): una factura anulada no termina cobrándose. Se calcula factura por factura y se redondea el
-  total del mes.
+- Un porcentaje de cada factura que emite la cooperativa, un monto fijo por factura o las dos cosas. Se cambia
+  cuando se quiera.
+- El fijo puede ser **distinto para cada servicio** (`comisiones_srv.precios_servicio`): cada servicio va en su propia
+  factura, así que es un precio por servicio facturado. Por ejemplo $ 1.000 la energía, $ 1.000 el agua, $ 400
+  internet y el sepelio bonificado (con 0). El servicio que no tiene precio propio paga el fijo general. El gas no
+  entra: se vende por mostrador, con recibo.
+- Mientras se escriben los precios, la pantalla muestra cuánto habría dado el último mes completo con ellos (es una
+  estimación: la liquidación la hace el servidor, factura por factura).
+- Va por **vigencias**, como las tarifas: un cambio rige desde una fecha (hoy o más adelante) y cada factura paga lo
+  que regía el día en que se emitió. Una carga que todavía no rige se puede borrar; las que ya rigieron quedan en el
+  historial. Cada cambio queda en la auditoría.
+- Cuentan las facturas y notas de débito emitidas. Las **notas de crédito descuentan** el porcentaje de lo que
+  acreditan; el fijo no se devuelve, así que una factura anulada y vuelta a emitir paga el fijo dos veces. Se calcula
+  factura por factura y se redondea el total del mes.
 - **No cambia la factura del socio:** es lo que SRV le cobra a la cooperativa. Si la cooperativa quisiera trasladarlo,
   se cargaría como un concepto más en Tarifas, pero en energía y agua las tarifas son reguladas: primero hay que
   consultarlo con el ente y con un contador.

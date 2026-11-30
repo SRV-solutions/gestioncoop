@@ -1,5 +1,5 @@
 // Panel del proveedor (SRV): todas las cooperativas de la plataforma, lo que se le cobra a cada una
-// por las facturas que emite y el diseño de su factura. Solo el superadmin.
+// por las facturas que emite (un porcentaje y un fijo por servicio) y el diseño de su factura. Solo el superadmin.
 import { Router, type Response } from 'express';
 import { col, fn, Op } from 'sequelize';
 import {
@@ -10,6 +10,7 @@ import {
   logoFacturaSchema,
   MODELO_FACTURA_BASE,
   modeloFacturaSchema,
+  SERVICIOS_CONEXION,
   type ComisionCooperativa,
   type CooperativaResumen,
   type CooperativaSrv,
@@ -25,7 +26,7 @@ import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/error
 import { borrarCertificado, guardarCertificado, guardarConfigFiscal, probarConexion, sincronizarNumeracion, vistaConfigFiscal } from '../lib/fiscal';
 import { emitirFacturasDePrueba } from '../lib/fiscal-prueba';
 import { esImagen, sirveParaPdf } from '../lib/imagenes';
-import { aVigencia, liquidacionDeCooperativa, liquidacionDelMes, mesesConFacturas, vigenteEl } from '../lib/srv';
+import { aPrecios, aVigencia, liquidacionDeCooperativa, liquidacionDelMes, mesesConFacturas, referenciaDeCooperativa, vigenteEl } from '../lib/srv';
 import { hoy } from '../lib/tarifas';
 import { requireSuperadmin } from '../middlewares/auth';
 import { enviarPdf, pdfDeComprobante } from './facturacion.routes';
@@ -67,7 +68,7 @@ cooperativasRouter.get('/', async (_req, res) => {
       cuit: c.cuit,
       activa: c.activa,
       usuarios: byCooperativa.get(c.id) ?? 0,
-      comision: vigente ? { porcentaje: String(Number(vigente.porcentaje)), fijoPorFactura: Number(vigente.fijoPorFactura).toFixed(2) } : null,
+      comision: vigente ? aPrecios(vigente) : null,
     };
   });
   ok(res, body);
@@ -101,8 +102,7 @@ cooperativasRouter.get('/liquidacion', async (req, res) => {
       total += BigInt(comision.replace('.', ''));
       return {
         cooperativa: { id: c.id, nombreCorto: c.nombreCorto },
-        porcentaje: vigente ? String(Number(vigente.porcentaje)) : null,
-        fijoPorFactura: vigente ? Number(vigente.fijoPorFactura).toFixed(2) : null,
+        precios: vigente ? aPrecios(vigente) : null,
         anio,
         mes,
         facturas: fila?.facturas ?? 0,
@@ -138,15 +138,18 @@ async function disenoDe(coop: Cooperativa): Promise<DisenoFactura> {
 
 async function comisionDe(coop: Cooperativa): Promise<ComisionCooperativa> {
   const dia = hoy();
-  const [vigencias, meses] = await Promise.all([vigenciasDe(coop.id), liquidacionDeCooperativa(coop.id)]);
+  const [vigencias, meses, referencia] = await Promise.all([vigenciasDe(coop.id), liquidacionDeCooperativa(coop.id), referenciaDeCooperativa(coop.id, dia)]);
   const historial = vigencias.map(aVigencia);
   const proxima = [...historial].reverse().find((v) => v.desde > dia) ?? null;
-  return { vigente: vigenteEl(historial, dia), proxima, historial, meses };
+  return { vigente: vigenteEl(historial, dia), proxima, historial, meses, referencia };
 }
 
 async function detalle(coop: Cooperativa): Promise<CooperativaSrv> {
   const [comision, factura] = await Promise.all([comisionDe(coop), disenoDe(coop)]);
-  return { id: coop.id, nombre: coop.nombre, nombreCorto: coop.nombreCorto, subdominio: coop.subdominio, comision, factura };
+  // Los servicios que van en una factura (el gas se vende por mostrador, con recibo).
+  const prestados = coop.configJson.servicios ?? [];
+  const servicios = SERVICIOS_CONEXION.filter((s) => prestados.includes(s));
+  return { id: coop.id, nombre: coop.nombre, nombreCorto: coop.nombreCorto, subdominio: coop.subdominio, servicios, comision, factura };
 }
 
 cooperativasRouter.get('/:id', async (req, res) => {
@@ -154,8 +157,8 @@ cooperativasRouter.get('/:id', async (req, res) => {
 });
 
 /**
- * Comisión nueva, desde una fecha (hoy o después): lo ya emitido conserva la comisión de su día.
- * Una por fecha; para corregir una que todavía no rige, se borra y se carga otra.
+ * Precios nuevos, desde una fecha (hoy o después): lo ya emitido conserva los de su día.
+ * Una carga por fecha; para corregir una que todavía no rige, se borra y se carga otra.
  */
 cooperativasRouter.post('/:id/comisiones', async (req, res) => {
   const coop = await cooperativaOFalla(idParam(req));
@@ -166,7 +169,7 @@ cooperativasRouter.post('/:id/comisiones', async (req, res) => {
     if (repetida) throw conflict('Ya hay una comisión cargada desde ese día. Borrala y cargá la nueva.');
     const nueva = await runInCooperativa(coop.id, () =>
       ComisionSrv.create(
-        { cooperativaId: coop.id, desde: d.desde, porcentaje: String(d.porcentaje), fijoPorFactura: d.fijoPorFactura.toFixed(2), nota: d.nota, cargadoPor: req.auth!.userId },
+        { cooperativaId: coop.id, desde: d.desde, porcentaje: String(d.porcentaje), fijoPorFactura: d.fijoPorFactura.toFixed(2), preciosServicio: d.preciosServicio, nota: d.nota, cargadoPor: req.auth!.userId },
         { transaction },
       ),
     );
@@ -175,7 +178,7 @@ cooperativasRouter.post('/:id/comisiones', async (req, res) => {
       entidad: 'cooperativa',
       entidadId: coop.id,
       cooperativaId: coop.id,
-      despues: { id: nueva.id, desde: d.desde, porcentaje: d.porcentaje, fijoPorFactura: d.fijoPorFactura },
+      despues: { id: nueva.id, desde: d.desde, porcentaje: d.porcentaje, fijoPorFactura: d.fijoPorFactura, preciosServicio: d.preciosServicio },
       transaction,
     });
   });

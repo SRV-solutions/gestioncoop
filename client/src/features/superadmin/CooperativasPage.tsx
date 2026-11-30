@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Building2, Settings2 } from 'lucide-react';
-import { formatCuit, formatMoney, formatPorcentaje, nombreDeMes, SERVICIO_ETIQUETA, type CooperativaResumen, type LiquidacionPlataforma } from '@shared';
+import { describirPrecios, formatCuit, formatMoney, nombreDeMes, SERVICIO_ETIQUETA, type CooperativaResumen, type LiquidacionPlataforma } from '@shared';
 import { api, errorMessage, qs } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { CoopMark } from '../../components/Logo';
@@ -10,7 +10,7 @@ import { Badge, Button, Card, Empty, ErrorState, FormAlert, PageHeader, SelectFi
 
 const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Lo que SRV le cobra a cada cooperativa en un mes: un porcentaje de lo que facturó. */
+/** Lo que SRV le cobra a cada cooperativa en un mes, por las facturas que emitió. */
 function Liquidacion() {
   const [mes, setMes] = useState<string>('');
   const [anio, numero] = mes ? mes.split('-').map(Number) : [undefined, undefined];
@@ -27,7 +27,7 @@ function Liquidacion() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-tinta">Para cobrar</h2>
-          <p className="mt-0.5 text-tinta-suave">La comisión de SRV por las facturas que emitió cada cooperativa en el mes.</p>
+          <p className="mt-0.5 text-tinta-suave">Lo que le corresponde a SRV por las facturas que emitió cada cooperativa en el mes.</p>
         </div>
         <div className="w-56">
           <SelectField label="Mes" value={`${l.anio}-${l.mes}`} onChange={(e) => setMes(e.target.value)}>
@@ -46,7 +46,7 @@ function Liquidacion() {
               <th className="px-4 py-2.5 font-semibold">Cooperativa</th>
               <th className="px-4 py-2.5 text-right font-semibold">Facturas</th>
               <th className="px-4 py-2.5 text-right font-semibold">Facturado neto</th>
-              <th className="px-4 py-2.5 text-right font-semibold">Comisión</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Precio</th>
               <th className="px-4 py-2.5 text-right font-semibold">Para SRV</th>
             </tr>
           </thead>
@@ -61,7 +61,7 @@ function Liquidacion() {
                 <td className="px-4 py-2.5 text-right tabular-nums">{f.facturas.toLocaleString('es-AR')}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(f.neto, { cents: false })}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums text-tinta-suave">
-                  {f.porcentaje === null ? 'Sin cargar' : `${formatPorcentaje(f.porcentaje)}${Number(f.fijoPorFactura) > 0 ? ` + ${formatMoney(f.fijoPorFactura!)}` : ''}`}
+                  {f.precios ? describirPrecios(f.precios, { corto: true }) : 'Sin cargar'}
                 </td>
                 <td className="px-4 py-2.5 text-right font-bold tabular-nums text-tinta">{formatMoney(f.comision)}</td>
               </tr>
@@ -77,7 +77,7 @@ function Liquidacion() {
           </tfoot>
         </table>
       </div>
-      <p className="mt-2 text-sm text-tinta-suave">Cada factura paga la comisión que regía el día en que se emitió. Las notas de crédito descuentan el porcentaje de lo que acreditan.</p>
+      <p className="mt-2 text-sm text-tinta-suave">Cada factura paga el precio que regía el día en que se emitió. Las notas de crédito descuentan el porcentaje de lo que acreditan.</p>
     </Card>
   );
 }
@@ -155,10 +155,8 @@ export function CooperativasPage() {
                         <dd className="font-semibold tabular-nums">{c.usuarios}</dd>
                       </div>
                       <div className="col-span-2">
-                        <dt className="text-tinta-suave">Comisión de SRV</dt>
-                        <dd className="font-semibold">
-                          {c.comision ? `${formatPorcentaje(c.comision.porcentaje)} de cada factura${Number(c.comision.fijoPorFactura) > 0 ? ` + ${formatMoney(c.comision.fijoPorFactura)}` : ''}` : 'Sin cargar'}
-                        </dd>
+                        <dt className="text-tinta-suave">Lo que cobra SRV</dt>
+                        <dd className="font-semibold">{c.comision ? describirPrecios(c.comision) : 'Sin cargar'}</dd>
                       </div>
                       <div className="col-span-2">
                         <dt className="text-tinta-suave">Servicios</dt>
@@ -176,7 +174,7 @@ export function CooperativasPage() {
                         className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-[0.9375rem] font-semibold text-marca-texto hover:bg-marca-tenue"
                       >
                         <Settings2 className="size-4" aria-hidden />
-                        Comisión y factura
+                        Precios y factura
                       </Link>
                       <Button
                         variant={current ? 'secondary' : 'primary'}

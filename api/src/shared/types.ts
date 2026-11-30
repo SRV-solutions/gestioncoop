@@ -1,5 +1,6 @@
 import type { Rol, Servicio } from './constants';
 import type { ParametrosFacturacion } from './tarifas';
+import type { Precios } from './srv';
 
 /** Forma única de toda respuesta de la API: `{ data, error }`. */
 export interface ApiErrorBody {
@@ -62,8 +63,8 @@ export interface CooperativaResumen extends CooperativaPublica {
   cuit: string;
   activa: boolean;
   usuarios: number;
-  /** Comisión de SRV que rige hoy. `null` = todavía no se cargó. */
-  comision: { porcentaje: string; fijoPorFactura: string } | null;
+  /** Lo que cobra SRV hoy. `null` = todavía no se cargó. */
+  comision: Precios | null;
 }
 
 /** Quién está usando la app (GET /auth/me). */

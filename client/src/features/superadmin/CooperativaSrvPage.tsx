@@ -1,20 +1,27 @@
-// Una cooperativa vista desde el panel de SRV: lo que se le cobra por cada factura que emite y el
-// diseño de su factura (logo, color, membrete, aviso y pie), con la vista previa en el momento.
+// Una cooperativa vista desde el panel de SRV: lo que se le cobra por cada factura que emite (un
+// porcentaje y un fijo que puede cambiar con el servicio) y el diseño de su factura (logo, color,
+// membrete, aviso y pie), con la vista previa en el momento.
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Eye, ImageUp, Percent, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, Eye, ImageUp, Receipt, Save, Trash2 } from 'lucide-react';
 import {
-  comisionDeEjemplo,
+  describirPrecios,
+  estimarMes,
+  fijoDe,
   formatDate,
   formatMoney,
   formatPorcentaje,
   MODELO_FACTURA_BASE,
   nombreDeMes,
+  SERVICIO_ETIQUETA,
+  SERVICIOS_CONEXION,
   type ComisionCooperativa,
+  type ComisionVigencia,
   type CooperativaSrv,
   type DisenoFactura,
   type ModeloFactura,
+  type ServicioConexion,
 } from '@shared';
 import { api, ApiError, errorMessage, pedirArchivo } from '../../lib/api';
 import { cn } from '../../lib/cn';
@@ -27,7 +34,12 @@ const hoyLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const EJEMPLO = 50_000;
+/** Lo que se escribe en un campo de pesos («1.000», «400,50») → texto para la API («1000», «400.50»). */
+const aMonto = (escrito: string) => escrito.trim().replace(/\./g, '').replace(',', '.');
+/** Un monto guardado («1000.00») → como se escribe («1.000»). */
+const escribir = (v: string | number) => Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+/** Pesos sin centavos cuando el monto es redondo. */
+const pesos = (v: string | number) => formatMoney(v, { cents: !Number.isInteger(Number(v)) });
 
 export function CooperativaSrvPage() {
   const id = Number(useParams().id);
@@ -52,7 +64,7 @@ export function CooperativaSrvPage() {
         </Card>
       ) : (
         <div className="space-y-6">
-          <Comision cooperativaId={d.id} comision={d.comision} />
+          <Comision cooperativaId={d.id} servicios={d.servicios} comision={d.comision} />
           <Factura cooperativaId={d.id} diseno={d.factura} />
           <FacturaElectronica cooperativaId={d.id} />
         </div>
@@ -61,12 +73,48 @@ export function CooperativaSrvPage() {
   );
 }
 
-/* ───────────────────────── Comisión ───────────────────────── */
+/* ───────────────────────── Lo que cobra SRV ───────────────────────── */
 
-function Comision({ cooperativaId, comision }: { cooperativaId: number; comision: ComisionCooperativa }) {
+type Propios = Partial<Record<ServicioConexion, string>>;
+
+/** Los precios que rigen, servicio por servicio. */
+function PreciosVigentes({ v, servicios }: { v: ComisionVigencia; servicios: ServicioConexion[] }) {
+  const porcentaje = Number(v.porcentaje);
+  const hayFijo = Number(v.fijoPorFactura) > 0 || Object.keys(v.preciosServicio).length > 0;
+  return (
+    <>
+      {porcentaje > 0 && (
+        <>
+          <p className="mt-1 text-3xl font-black tabular-nums text-tinta">{formatPorcentaje(v.porcentaje)}</p>
+          <p className="text-tinta">de cada factura</p>
+        </>
+      )}
+      {hayFijo && <p className="mt-2 text-sm text-tinta">{porcentaje > 0 ? 'Más un fijo por cada factura de:' : 'Por cada factura de:'}</p>}
+      {hayFijo && (
+        <dl className="mt-1 divide-y divide-marca/15">
+          {servicios.map((s) => {
+            const fijo = fijoDe(v, s);
+            return (
+              <div key={s} className="flex items-baseline justify-between gap-3 py-1.5">
+                <dt className="text-tinta">{SERVICIO_ETIQUETA[s]}</dt>
+                <dd className="whitespace-nowrap text-right font-bold tabular-nums text-tinta">{fijo > 0 ? pesos(fijo) : porcentaje > 0 ? 'Sin fijo' : 'Sin cargo'}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+      {!hayFijo && porcentaje === 0 && <p className="mt-1 text-lg font-bold text-tinta">Sin cargo.</p>}
+    </>
+  );
+}
+
+function Comision({ cooperativaId, servicios: prestados, comision }: { cooperativaId: number; servicios: ServicioConexion[]; comision: ComisionCooperativa }) {
   const qc = useQueryClient();
   const v = comision.vigente;
-  const [datos, setDatos] = useState({ porcentaje: v ? v.porcentaje.replace('.', ',') : '0,8', fijo: '0', desde: hoyLocal(), nota: '' });
+  // Los servicios con campo propio: los que factura la cooperativa y cualquiera que ya tenga precio cargado.
+  const servicios = SERVICIOS_CONEXION.filter((s) => prestados.includes(s) || v?.preciosServicio[s] !== undefined || comision.proxima?.preciosServicio[s] !== undefined);
+  const [datos, setDatos] = useState({ porcentaje: v ? v.porcentaje.replace('.', ',') : '0,8', fijo: v ? escribir(v.fijoPorFactura) : '0', desde: hoyLocal(), nota: '' });
+  const [propios, setPropios] = useState<Propios>(() => Object.fromEntries(Object.entries(v?.preciosServicio ?? {}).map(([s, monto]) => [s, escribir(monto)])));
   const [campos, setCampos] = useState<Record<string, string>>({});
 
   const actualizar = (nueva: ComisionCooperativa) => {
@@ -78,7 +126,9 @@ function Comision({ cooperativaId, comision }: { cooperativaId: number; comision
     mutationFn: () =>
       api.post<ComisionCooperativa>(`/cooperativas/${cooperativaId}/comisiones`, {
         porcentaje: datos.porcentaje.replace(',', '.'),
-        fijoPorFactura: datos.fijo.replace(/\./g, '').replace(',', '.') || '0',
+        fijoPorFactura: aMonto(datos.fijo) || '0',
+        // El campo vacío no se manda: ese servicio paga el fijo general.
+        preciosServicio: Object.fromEntries(servicios.filter((s) => (propios[s] ?? '').trim() !== '').map((s) => [s, aMonto(propios[s]!)])),
         desde: datos.desde,
         nota: datos.nota,
       }),
@@ -96,37 +146,42 @@ function Comision({ cooperativaId, comision }: { cooperativaId: number; comision
     cargar.mutate();
   };
   const porcentajeEscrito = Number(datos.porcentaje.replace(',', '.')) || 0;
-  const fijoEscrito = Number(datos.fijo.replace(/\./g, '').replace(',', '.')) || 0;
+  const fijoEscrito = Number(aMonto(datos.fijo)) || 0;
+  const propiosEscritos: Partial<Record<ServicioConexion, number>> = {};
+  for (const s of servicios) if ((propios[s] ?? '').trim() !== '') propiosEscritos[s] = Number(aMonto(propios[s]!)) || 0;
+  const ref = comision.referencia;
+  const mesDeReferencia = ref && nombreDeMes(ref.anio, ref.mes);
+  const propiosVigentes: Partial<Record<ServicioConexion, number>> = {};
+  for (const [s, monto] of Object.entries(v?.preciosServicio ?? {})) propiosVigentes[s as ServicioConexion] = Number(monto);
 
   return (
     <Card className="p-5 sm:p-6">
       <h2 className="flex items-center gap-2 text-lg font-bold text-tinta">
-        <Percent className="size-5 text-marca-texto" aria-hidden />
-        Comisión de SRV
+        <Receipt className="size-5 text-marca-texto" aria-hidden />
+        Lo que cobra SRV
       </h2>
-      <p className="mt-1 text-tinta-suave">Lo que SRV le cobra a la cooperativa por cada factura que emite desde la plataforma. Un cambio rige desde la fecha que se elige: lo ya facturado conserva la comisión de su día.</p>
+      <p className="mt-1 text-tinta-suave">
+        Lo que SRV le cobra a la cooperativa por cada factura que emite desde la plataforma: un porcentaje del total, un monto fijo o las dos cosas. El fijo puede ser distinto para cada servicio. Un cambio rige desde la fecha que se elige: lo ya facturado conserva
+        el precio de su día.
+      </p>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <div className="rounded-2xl bg-marca-tenue px-5 py-4">
+        <div className="self-start rounded-2xl bg-marca-tenue px-5 py-4">
           <p className="text-sm font-semibold text-marca-texto">Rige hoy</p>
           {v ? (
             <>
-              <p className="mt-1 text-3xl font-black tabular-nums text-tinta">{formatPorcentaje(v.porcentaje)}</p>
-              <p className="text-tinta">
-                de cada factura{Number(v.fijoPorFactura) > 0 && <> más {formatMoney(v.fijoPorFactura)} por factura</>}
-              </p>
+              <PreciosVigentes v={v} servicios={servicios} />
               <p className="mt-2 text-sm text-tinta-suave">
-                Una factura de {formatMoney(EJEMPLO, { cents: false })} le deja a SRV {formatMoney(comisionDeEjemplo(EJEMPLO, Number(v.porcentaje), Number(v.fijoPorFactura)))}. Desde el {formatDate(v.desde)}.
+                Desde el {formatDate(v.desde)}.{ref && <> Con estos precios, {mesDeReferencia} da {formatMoney(estimarMes(ref.servicios, Number(v.porcentaje), Number(v.fijoPorFactura), propiosVigentes))}.</>}
               </p>
             </>
           ) : (
-            <p className="mt-1 text-lg font-bold text-tinta">Todavía no se cargó ninguna: no se cobra nada.</p>
+            <p className="mt-1 text-lg font-bold text-tinta">Todavía no se cargó nada: no se cobra.</p>
           )}
           {comision.proxima && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-superficie px-3 py-2">
-              <p className="text-sm text-tinta">
-                Desde el <strong>{formatDate(comision.proxima.desde)}</strong>: {formatPorcentaje(comision.proxima.porcentaje)}
-                {Number(comision.proxima.fijoPorFactura) > 0 && ` + ${formatMoney(comision.proxima.fijoPorFactura)}`}
+              <p className="min-w-0 flex-1 text-sm text-tinta">
+                Desde el <strong>{formatDate(comision.proxima.desde)}</strong>: {describirPrecios(comision.proxima)}
               </p>
               <Button variant="ghost" icon={Trash2} loading={borrar.isPending} onClick={() => borrar.mutate(comision.proxima!.id)}>
                 Borrar
@@ -135,20 +190,40 @@ function Comision({ cooperativaId, comision }: { cooperativaId: number; comision
           )}
         </div>
 
-        <form onSubmit={enviar} noValidate className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Porcentaje" inputMode="decimal" value={datos.porcentaje} onChange={(e) => setDatos({ ...datos, porcentaje: e.target.value })} error={campos.porcentaje} trailing={<span className="pr-3 text-tinta-suave">%</span>} />
-            <Field label="Fijo por factura" inputMode="decimal" value={datos.fijo} onChange={(e) => setDatos({ ...datos, fijo: e.target.value })} error={campos.fijoPorFactura} hint="En pesos. 0 si no hay." />
+        <form onSubmit={enviar} noValidate className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Porcentaje de cada factura" inputMode="decimal" value={datos.porcentaje} onChange={(e) => setDatos({ ...datos, porcentaje: e.target.value })} error={campos.porcentaje} trailing={<span className="pr-3 text-tinta-suave">%</span>} hint="0 si se cobra solo un fijo." />
             <Field label="Desde" type="date" min={hoyLocal()} value={datos.desde} onChange={(e) => setDatos({ ...datos, desde: e.target.value })} error={campos.desde} />
           </div>
+
+          <fieldset>
+            <legend className="text-sm font-semibold text-tinta">Fijo por factura, en pesos</legend>
+            <p className="mt-0.5 text-sm text-tinta-suave">Cada servicio va en su propia factura. Dejá vacío el servicio que paga el fijo general; con 0 queda bonificado.</p>
+            <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field label="General" inputMode="decimal" value={datos.fijo} onChange={(e) => setDatos({ ...datos, fijo: e.target.value })} error={campos.fijoPorFactura} />
+              {servicios.map((s) => (
+                <Field
+                  key={s}
+                  label={SERVICIO_ETIQUETA[s]}
+                  inputMode="decimal"
+                  placeholder="El general"
+                  value={propios[s] ?? ''}
+                  onChange={(e) => setPropios({ ...propios, [s]: e.target.value })}
+                  error={campos[`preciosServicio.${s}`]}
+                />
+              ))}
+            </div>
+          </fieldset>
+
           <Field label="Nota (opcional)" value={datos.nota} maxLength={200} onChange={(e) => setDatos({ ...datos, nota: e.target.value })} placeholder="Por ejemplo: acuerdo firmado el 1/12" />
-          <p className="text-sm text-tinta-suave">
-            Con {formatPorcentaje(porcentajeEscrito)}
-            {fijoEscrito > 0 && ` y ${formatMoney(fijoEscrito)} fijos`}, una factura de {formatMoney(EJEMPLO, { cents: false })} le deja a SRV {formatMoney(comisionDeEjemplo(EJEMPLO, porcentajeEscrito, fijoEscrito))}.
-          </p>
+          {ref && (
+            <p className="text-sm text-tinta-suave" aria-live="polite">
+              Con lo que está escrito, {mesDeReferencia} habría dado <strong className="text-tinta">{formatMoney(estimarMes(ref.servicios, porcentajeEscrito, fijoEscrito, propiosEscritos))}</strong> ({ref.servicios.reduce((n, x) => n + x.facturas, 0).toLocaleString('es-AR')} facturas).
+            </p>
+          )}
           {cargar.isError && !Object.keys(campos).length && <FormAlert>{errorMessage(cargar.error)}</FormAlert>}
           <Button type="submit" loading={cargar.isPending}>
-            Cargar comisión
+            Cargar precios
           </Button>
         </form>
       </div>
@@ -185,12 +260,11 @@ function Comision({ cooperativaId, comision }: { cooperativaId: number; comision
 
       {comision.historial.length > 0 && (
         <details className="mt-4">
-          <summary className="cursor-pointer text-sm font-semibold text-marca-texto">Historial de comisiones ({comision.historial.length})</summary>
+          <summary className="cursor-pointer text-sm font-semibold text-marca-texto">Historial de precios ({comision.historial.length})</summary>
           <ul className="mt-2 space-y-1.5 text-sm text-tinta">
             {comision.historial.map((h) => (
               <li key={h.id}>
-                Desde el {formatDate(h.desde)}: <strong>{formatPorcentaje(h.porcentaje)}</strong>
-                {Number(h.fijoPorFactura) > 0 && ` + ${formatMoney(h.fijoPorFactura)} por factura`}
+                Desde el {formatDate(h.desde)}: <strong>{describirPrecios(h)}</strong>
                 {h.nota && <span className="text-tinta-suave"> · {h.nota}</span>}
                 {h.cargadoPor && <span className="text-tinta-suave"> · cargó {h.cargadoPor}</span>}
               </li>
