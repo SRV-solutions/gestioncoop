@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { col, fn, Op, where, type Transaction } from 'sequelize';
 import {
+  carenciasSchema,
   conceptoFinSchema,
   conceptoNuevoSchema,
   cuadroNuevoSchema,
@@ -28,7 +29,7 @@ import { clearCooperativaCache } from '../lib/cooperativas';
 import { moverStock, productoDetalle, stockInicial } from '../lib/deposito';
 import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
 import { ultimoDiaFacturado } from '../lib/facturacion';
-import { cargarConceptos, cargarCuadros, cargarParametros, hoy, parametrosDe, toConcepto, toCuadro } from '../lib/tarifas';
+import { cargarCarencias, cargarConceptos, cargarCuadros, cargarParametros, hoy, parametrosDe, toConcepto, toCuadro } from '../lib/tarifas';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
 import { calcularFactura, fechaCorta, mesCompleto, sumarDias } from '../motor';
@@ -57,8 +58,15 @@ async function listarPlanes(): Promise<PlanDetalle[]> {
 /* ───────────────────────── Todo lo que muestra la pantalla ───────────────────────── */
 
 tarifasRouter.get('/', async (_req, res) => {
-  const [cuadros, conceptos, planes, parametros, productos] = await Promise.all([cargarCuadros(), cargarConceptos(), listarPlanes(), cargarParametros(), listarProductos()]);
-  const body: TarifasResumen = { hoy: hoy(), cuadros, conceptos, planes, parametros, productos };
+  const [cuadros, conceptos, planes, parametros, productos, carencias] = await Promise.all([
+    cargarCuadros(),
+    cargarConceptos(),
+    listarPlanes(),
+    cargarParametros(),
+    listarProductos(),
+    cargarCarencias(),
+  ]);
+  const body: TarifasResumen = { hoy: hoy(), cuadros, conceptos, planes, parametros, productos, carencias };
   ok(res, body);
 });
 
@@ -307,6 +315,20 @@ tarifasRouter.post('/productos/:id/stock', soloAdmin, async (req, res) => {
     return p;
   });
   ok(res, productoDetalle(producto));
+});
+
+/** Meses de carencia de cada servicio social. Rige para todos desde ya: se calcula sobre el alta de cada uno. */
+tarifasRouter.put('/carencias', soloAdmin, async (req, res) => {
+  const { carencias } = parse(carenciasSchema, req.body);
+  const coop = await Cooperativa.findByPk(requireCooperativaId());
+  const antes = coop!.configJson.carencias ?? {};
+  await sequelize.transaction(async (transaction) => {
+    coop!.configJson = { ...coop!.configJson, carencias };
+    await coop!.save({ transaction });
+    await writeAudit({ accion: 'cambiar', entidad: 'carencias', entidadId: coop!.id, antes, despues: carencias, transaction });
+  });
+  clearCooperativaCache();
+  ok(res, carencias);
 });
 
 tarifasRouter.put('/parametros', soloAdmin, async (req, res) => {

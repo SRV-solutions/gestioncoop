@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Search, SearchX, UserPlus, Users, X } from 'lucide-react';
+import { ChevronRight, MapPinned, Search, SearchX, UserPlus, Users, X } from 'lucide-react';
 import { formatNumber, SERVICIOS_CONEXION, type Page, type PadronResumen, type SocioListado } from '@shared';
 import { api, errorMessage, qs } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -11,6 +11,7 @@ import { Badge, Button, Card, Empty, ErrorState, PageHeader, Skeleton } from '..
 import { Modal } from '../../components/Modal';
 import { SocioForm } from './formularios';
 import { SocioFicha } from './SocioFicha';
+import { ZonasYRutasDialog } from './ZonasYRutas';
 
 const formatDoc = (s: SocioListado) => `${s.tipoDoc} ${s.tipoDoc === 'DNI' ? formatNumber(s.nroDoc) : s.nroDoc}`;
 
@@ -41,6 +42,7 @@ export function PadronPage() {
   const presta = me?.cooperativa?.servicios ?? [];
   const puedeEditar = hasRole('admin') || hasRole('facturacion');
   const [nuevo, setNuevo] = useState(false);
+  const [zonasYRutas, setZonasYRutas] = useState(false);
   const qc = useQueryClient();
   const resumen = useQuery({ queryKey: ['padron-resumen'], queryFn: () => api.get<PadronResumen>('/padron/resumen'), staleTime: 60_000 });
   const lista = useInfiniteQuery({
@@ -61,12 +63,18 @@ export function PadronPage() {
         description="Socios, conexiones y servicios de la cooperativa."
         actions={
           puedeEditar && (
-            <Button icon={UserPlus} onClick={() => setNuevo(true)}>
-              Nuevo socio
-            </Button>
+            <>
+              <Button variant="secondary" icon={MapPinned} onClick={() => setZonasYRutas(true)}>
+                Zonas y rutas
+              </Button>
+              <Button icon={UserPlus} onClick={() => setNuevo(true)}>
+                Nuevo socio
+              </Button>
+            </>
           )
         }
       />
+      {zonasYRutas && <ZonasYRutasDialog onClose={() => setZonasYRutas(false)} />}
 
       {/* Resumen */}
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">

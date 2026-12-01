@@ -62,6 +62,9 @@ export type ServicioConCuadro = (typeof SERVICIOS_CON_CUADRO)[number];
 
 /** Servicios que se cobran con el abono de un plan. */
 export const SERVICIOS_POR_PLAN = deForma('plan');
+
+/** Los servicios sociales: titular y grupo familiar, con carencia (`shared/carencia.ts`). */
+export const SERVICIOS_POR_ADHERENTES = deForma('adherentes');
 export type ServicioPorPlan = (typeof SERVICIOS_POR_PLAN)[number];
 
 /** Servicios que llegan por una red: son los que pueden tener un corte programado o un reclamo técnico. */

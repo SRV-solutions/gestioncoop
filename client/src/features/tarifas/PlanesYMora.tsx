@@ -1,4 +1,5 @@
-// Planes (el abono fijo de los servicios sin medidor) y reglas de vencimiento, mora y corte.
+// Planes (el abono fijo de los servicios sin medidor), reglas de vencimiento, mora y corte, y la carencia de
+// los servicios sociales.
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Plus, Wifi } from 'lucide-react';
@@ -7,7 +8,9 @@ import {
   formatNumber,
   formatPorcentaje,
   SERVICIO_ETIQUETA,
+  SERVICIOS_POR_ADHERENTES,
   SERVICIOS_POR_PLAN,
+  type Carencias,
   type ParametrosFacturacion,
   type PlanDetalle,
   type PlanNuevoInput,
@@ -15,6 +18,7 @@ import {
   type TarifasResumen,
 } from '@shared';
 import { api, ApiError, errorMessage } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { Modal } from '../../components/Modal';
 import { SERVICIO_CORTO, SERVICIO_ICON } from '../../components/servicios';
 import { Button, Card, Check, Empty, Field, FormAlert, SelectField } from '../../components/ui';
@@ -30,6 +34,10 @@ const LISTA_DE_SERVICIOS = new Intl.ListFormat('es', { type: 'conjunction' }).fo
 export function PlanesYMora({ datos, puedeEditar, alCambiar }: Props) {
   const [plan, setPlan] = useState<PlanDetalle | null>(null);
   const [creando, setCreando] = useState(false);
+  const { me } = useAuth();
+  const presta = me?.cooperativa?.servicios ?? [];
+  // Los servicios sociales que presta la cooperativa, o los que ya tienen carencia cargada.
+  const sociales = SERVICIOS_POR_ADHERENTES.filter((s) => presta.includes(s) || datos.carencias[s] !== undefined);
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
       <section aria-labelledby="titulo-planes">
@@ -88,6 +96,21 @@ export function PlanesYMora({ datos, puedeEditar, alCambiar }: Props) {
         <Card className="px-5 py-5">{puedeEditar ? <FormParametros actuales={datos.parametros} alCambiar={alCambiar} /> : <ParametrosLectura p={datos.parametros} />}</Card>
       </section>
 
+      {sociales.length > 0 && (
+        <section aria-labelledby="titulo-carencia">
+          <h3 id="titulo-carencia" className="mb-2 text-sm font-semibold uppercase tracking-wide text-tinta-suave">
+            Carencia de los servicios sociales
+          </h3>
+          <Card className="px-5 py-5">
+            {puedeEditar ? <FormCarencias servicios={sociales} actuales={datos.carencias} alCambiar={alCambiar} /> : <CarenciasLectura servicios={sociales} c={datos.carencias} />}
+          </Card>
+          <p className="mt-2 text-sm text-tinta-suave">
+            Los meses desde que alguien se adhiere hasta que el servicio lo cubre; la cuota se paga desde el alta. Se cuenta sobre el alta de cada uno, así que
+            un cambio rige para todos. En la ficha del socio se ve quién está en carencia y hasta cuándo.
+          </p>
+        </section>
+      )}
+
       {creando && (
         <PlanNuevoDialog
           onClose={() => setCreando(false)}
@@ -108,6 +131,65 @@ export function PlanesYMora({ datos, puedeEditar, alCambiar }: Props) {
         />
       )}
     </div>
+  );
+}
+
+const meses = (n: number | undefined) => (!n ? 'Sin carencia' : n === 1 ? '1 mes' : `${n} meses`);
+
+function CarenciasLectura({ servicios, c }: { servicios: readonly (keyof Carencias)[]; c: Carencias }) {
+  return (
+    <dl className="divide-y divide-linea/70">
+      {servicios.map((s) => (
+        <div key={s} className="flex flex-wrap justify-between gap-x-4 py-2.5">
+          <dt className="text-tinta-suave">{SERVICIO_ETIQUETA[s]}</dt>
+          <dd className="font-semibold text-tinta">{meses(c[s])}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function FormCarencias({ servicios, actuales, alCambiar }: { servicios: readonly (keyof Carencias)[]; actuales: Carencias; alCambiar: () => void }) {
+  const [valores, setValores] = useState<Record<string, string>>(() => Object.fromEntries(servicios.map((s) => [s, String(actuales[s] ?? 0)])));
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const guardar = useMutation({
+    mutationFn: (carencias: Carencias) => api.put<Carencias>('/tarifas/carencias', { carencias }),
+    onSuccess: alCambiar,
+    onError: (err) => setErrores(err instanceof ApiError && err.fields ? err.fields : {}),
+  });
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    setErrores({});
+    // Lo que no es un número entero va tal cual: la API dice qué está mal.
+    guardar.mutate(Object.fromEntries(servicios.map((s) => [s, /^\d+$/.test(valores[s]!.trim()) ? Number(valores[s]) : valores[s]])) as Carencias);
+  };
+  return (
+    <form onSubmit={enviar} className="space-y-5" noValidate onChange={() => guardar.isSuccess && guardar.reset()}>
+      {guardar.isError && !Object.keys(errores).length && <FormAlert>{errorMessage(guardar.error)}</FormAlert>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {servicios.map((s) => (
+          <Field
+            key={s}
+            label={`${SERVICIO_ETIQUETA[s]} (meses)`}
+            inputMode="numeric"
+            value={valores[s] ?? ''}
+            onChange={(e) => setValores((v) => ({ ...v, [s]: e.target.value }))}
+            error={errores[`carencias.${s}`]}
+            hint={s === 'sepelio' ? 'Con 0 cubre desde el día del alta.' : undefined}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" loading={guardar.isPending}>
+          Guardar
+        </Button>
+        {guardar.isSuccess && !guardar.isPending && (
+          <p role="status" className="text-sm font-semibold text-exito">
+            Guardado
+          </p>
+        )}
+      </div>
+    </form>
   );
 }
 

@@ -3,6 +3,7 @@
 export * from './constants';
 export * from './servicios';
 export * from './cuotas';
+export * from './carencia';
 export * from './banco-ortopedico';
 export * from './deposito';
 export * from './format';

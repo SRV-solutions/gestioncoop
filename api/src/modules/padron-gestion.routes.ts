@@ -17,15 +17,19 @@ import {
   indiceDeMes,
   nombreDeMes,
   planCuotasSchema,
+  rutaSchema,
   socioSchema,
   titularSchema,
+  zonaSchema,
   type Categoria,
   type ConexionDatos,
   type OpcionesPadron,
   type SocioDatos,
+  type ZonaDetalle,
+  type ZonasYRutas,
 } from '../shared';
 import { sequelize } from '../db';
-import { BeneficiarioSepelio, Conexion, Medidor, Plan, PlanCuotasModel, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
+import { BeneficiarioSepelio, Conexion, CorteProgramadoModel, Medidor, Plan, PlanCuotasModel, Ruta, ServicioConexionModel, Socio, Usuario, Zona } from '../models';
 import { writeAudit } from '../lib/audit';
 import { badRequest, conflict, idParam, notFound, ok, parse } from '../lib/errors';
 import { ultimoDiaFacturado } from '../lib/facturacion';
@@ -69,6 +73,161 @@ padronGestionRouter.get('/opciones', async (_req, res) => {
     rutas: rutas.map((r) => ({ id: r.id, nombre: r.nombre, zonaId: r.zonaId })),
   };
   ok(res, body);
+});
+
+/* ───────────────────────── Zonas y rutas ───────────────────────── */
+
+/** «1 conexión», «3 conexiones». */
+const cuantas = (n: number, una: string, varias: string) => `${n} ${n === 1 ? una : varias}`;
+const conexionesDe = (n: number) => cuantas(n, 'conexión', 'conexiones');
+const pasala = (n: number) => (n === 1 ? 'pasala' : 'pasalas');
+
+async function listarZonas(): Promise<ZonaDetalle[]> {
+  const [zonas, rutas, porZona, porRuta] = await Promise.all([
+    Zona.findAll({ order: [['nombre', 'ASC']] }),
+    Ruta.findAll({ order: [['nombre', 'ASC']] }),
+    Conexion.count({ group: ['zonaId'] }) as unknown as Promise<{ zonaId: number | null; count: number }[]>,
+    Conexion.count({ group: ['rutaId'] }) as unknown as Promise<{ rutaId: number | null; count: number }[]>,
+  ]);
+  const enZona = new Map(porZona.map((f) => [f.zonaId, Number(f.count)]));
+  const enRuta = new Map(porRuta.map((f) => [f.rutaId, Number(f.count)]));
+  const ids = [...new Set(rutas.flatMap((r) => (r.operarioId ? [r.operarioId] : [])))];
+  const operarios = new Map((ids.length ? await Usuario.findAll({ where: { id: ids }, attributes: ['id', 'nombre'] }) : []).map((u) => [u.id, u.nombre]));
+  return zonas.map((z) => ({
+    id: z.id,
+    nombre: z.nombre,
+    tipo: z.tipo,
+    conexiones: enZona.get(z.id) ?? 0,
+    rutas: rutas
+      .filter((r) => r.zonaId === z.id)
+      .map((r) => ({
+        id: r.id,
+        nombre: r.nombre,
+        zonaId: r.zonaId,
+        conexiones: enRuta.get(r.id) ?? 0,
+        operario: r.operarioId && operarios.has(r.operarioId) ? { id: r.operarioId, nombre: operarios.get(r.operarioId)! } : null,
+      })),
+  }));
+}
+const zonaDetalle = async (id: number) => (await listarZonas()).find((z) => z.id === id)!;
+const rutaDetalle = async (id: number) => (await listarZonas()).flatMap((z) => z.rutas).find((r) => r.id === id)!;
+
+/** El mismo nombre sin importar mayúsculas, salvo el de la fila que se está editando. */
+const mismoNombre = (nombre: string, id?: number) => [
+  sequelize.where(sequelize.fn('lower', sequelize.col('nombre')), nombre.toLowerCase()),
+  id ? { id: { [Op.ne]: id } } : {},
+];
+
+async function zonaLibre(nombre: string, id?: number): Promise<void> {
+  if (await Zona.findOne({ where: { [Op.and]: mismoNombre(nombre, id) } })) throw datosMarcados({ nombre: 'Ya hay una zona con ese nombre' });
+}
+async function rutaLibre(nombre: string, zonaId: number, id?: number): Promise<void> {
+  if (await Ruta.findOne({ where: { [Op.and]: [...mismoNombre(nombre, id), { zonaId }] } })) throw datosMarcados({ nombre: 'Esa zona ya tiene una ruta con ese nombre' });
+}
+async function zonaDeLaLista(zonaId: number): Promise<Zona> {
+  const zona = await Zona.findByPk(zonaId);
+  if (!zona) throw datosMarcados({ zonaId: 'Elegí una zona de la lista' });
+  return zona;
+}
+
+padronGestionRouter.get('/zonas', async (_req, res) => {
+  const body: ZonasYRutas = { zonas: await listarZonas() };
+  ok(res, body);
+});
+
+padronGestionRouter.post('/zonas', async (req, res) => {
+  const input = parse(zonaSchema, req.body);
+  await zonaLibre(input.nombre);
+  const zona = await sequelize.transaction(async (transaction) => {
+    const creada = await Zona.create(input, { transaction });
+    await writeAudit({ accion: 'crear', entidad: 'zona', entidadId: creada.id, antes: null, despues: input, transaction });
+    return creada;
+  });
+  ok(res, await zonaDetalle(zona.id), 201);
+});
+
+padronGestionRouter.put('/zonas/:id', async (req, res) => {
+  const zona = await Zona.findByPk(idParam(req));
+  if (!zona) throw notFound('No encontramos esa zona');
+  const input = parse(zonaSchema, req.body);
+  await zonaLibre(input.nombre, zona.id);
+  const cambio = cambios({ nombre: zona.nombre, tipo: zona.tipo }, input);
+  if (cambio) {
+    await sequelize.transaction(async (transaction) => {
+      await zona.update(input, { transaction });
+      await writeAudit({ accion: 'editar', entidad: 'zona', entidadId: zona.id, ...cambio, transaction });
+    });
+  }
+  ok(res, await zonaDetalle(zona.id));
+});
+
+/** Solo una zona vacía: sin rutas, sin conexiones y sin cortes cargados. */
+padronGestionRouter.delete('/zonas/:id', async (req, res) => {
+  const zona = await Zona.findByPk(idParam(req));
+  if (!zona) throw notFound('No encontramos esa zona');
+  const [rutas, conexiones, cortes] = await Promise.all([
+    Ruta.count({ where: { zonaId: zona.id } }),
+    Conexion.count({ where: { zonaId: zona.id } }),
+    CorteProgramadoModel.count({ where: { zonaId: zona.id } }),
+  ]);
+  if (rutas + conexiones > 0) {
+    const tiene = [rutas ? cuantas(rutas, 'ruta', 'rutas') : '', conexiones ? conexionesDe(conexiones) : ''].filter(Boolean).join(' y ');
+    throw conflict(`La zona tiene ${tiene}: ${pasala(rutas + conexiones)} a otra zona antes de borrarla`);
+  }
+  if (cortes > 0) throw conflict('La zona tiene cortes programados: no se puede borrar');
+  await sequelize.transaction(async (transaction) => {
+    await zona.destroy({ transaction });
+    await writeAudit({ accion: 'borrar', entidad: 'zona', entidadId: zona.id, antes: { nombre: zona.nombre, tipo: zona.tipo }, despues: null, transaction });
+  });
+  ok(res, { id: zona.id });
+});
+
+padronGestionRouter.post('/rutas', async (req, res) => {
+  const input = parse(rutaSchema, req.body);
+  await zonaDeLaLista(input.zonaId);
+  await rutaLibre(input.nombre, input.zonaId);
+  const ruta = await sequelize.transaction(async (transaction) => {
+    const creada = await Ruta.create(input, { transaction });
+    await writeAudit({ accion: 'crear', entidad: 'ruta', entidadId: creada.id, antes: null, despues: input, transaction });
+    return creada;
+  });
+  ok(res, await rutaDetalle(ruta.id), 201);
+});
+
+/** Nombre y zona. Una ruta con conexiones no cambia de zona: sus conexiones quedarían en otra. */
+padronGestionRouter.put('/rutas/:id', async (req, res) => {
+  const ruta = await Ruta.findByPk(idParam(req));
+  if (!ruta) throw notFound('No encontramos esa ruta');
+  const input = parse(rutaSchema, req.body);
+  await zonaDeLaLista(input.zonaId);
+  if (input.zonaId !== ruta.zonaId) {
+    const conexiones = await Conexion.count({ where: { rutaId: ruta.id } });
+    if (conexiones > 0) {
+      const zona = await Zona.findByPk(ruta.zonaId);
+      throw datosMarcados({ zonaId: `Tiene ${conexionesDe(conexiones)} de ${zona!.nombre}: ${pasala(conexiones)} a otra ruta antes de cambiarle la zona` });
+    }
+  }
+  await rutaLibre(input.nombre, input.zonaId, ruta.id);
+  const cambio = cambios({ nombre: ruta.nombre, zonaId: ruta.zonaId }, input);
+  if (cambio) {
+    await sequelize.transaction(async (transaction) => {
+      await ruta.update(input, { transaction });
+      await writeAudit({ accion: 'editar', entidad: 'ruta', entidadId: ruta.id, ...cambio, transaction });
+    });
+  }
+  ok(res, await rutaDetalle(ruta.id));
+});
+
+padronGestionRouter.delete('/rutas/:id', async (req, res) => {
+  const ruta = await Ruta.findByPk(idParam(req));
+  if (!ruta) throw notFound('No encontramos esa ruta');
+  const conexiones = await Conexion.count({ where: { rutaId: ruta.id } });
+  if (conexiones > 0) throw conflict(`La ruta tiene ${conexionesDe(conexiones)}: ${pasala(conexiones)} a otra ruta antes de borrarla`);
+  await sequelize.transaction(async (transaction) => {
+    await ruta.destroy({ transaction });
+    await writeAudit({ accion: 'borrar', entidad: 'ruta', entidadId: ruta.id, antes: { nombre: ruta.nombre, zonaId: ruta.zonaId }, despues: null, transaction });
+  });
+  ok(res, { id: ruta.id });
 });
 
 /* ───────────────────────── Socios ───────────────────────── */

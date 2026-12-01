@@ -121,8 +121,8 @@ describe('cuando alguien toca la base por fuera de la app', () => {
       cajero: w.cajeroA.id,
     });
 
-    // 5. Le bajan el importe a otro recibo.
-    const [otroCobro] = await sql<{ id: number }>(`SELECT id FROM pagos WHERE cooperativa_id = $a AND estado = 'acreditado' ORDER BY id DESC LIMIT 1`);
+    // 5. Le bajan el importe a otro recibo (uno sin vuelto: en uno de efectivo, la base ya no deja).
+    const [otroCobro] = await sql<{ id: number }>(`SELECT id FROM pagos WHERE cooperativa_id = $a AND estado = 'acreditado' AND recibido IS NULL ORDER BY id DESC LIMIT 1`);
     ids.recibo = otroCobro!.id;
     await ejecutar(`UPDATE pagos SET importe = importe - 1 WHERE id = $id`, { id: otroCobro!.id });
 

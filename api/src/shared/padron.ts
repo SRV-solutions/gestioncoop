@@ -35,7 +35,8 @@ export const CONDICION_IVA_ETIQUETA: Record<CondicionIva, string> = {
   exento: 'Exento',
 };
 
-export type TipoZona = 'urbana' | 'rural';
+export const TIPOS_ZONA = ['urbana', 'rural'] as const;
+export type TipoZona = (typeof TIPOS_ZONA)[number];
 
 /** Para buscar sin importar mayúsculas ni acentos: "Benítez" → "benitez". */
 export function normalizeText(text: string): string {
@@ -150,6 +151,8 @@ export interface SocioDetalle {
   estado: 'activo' | 'baja';
   conexiones: ConexionDetalle[];
   beneficiarios: BeneficiarioDetalle[];
+  /** Servicios sociales: desde cuándo cubren al titular y a cada adherente (carencia). */
+  coberturas: import('./carencia').CoberturaSocial[];
 }
 
 /** Ficha corta que abre el mapa al tocar una casa. */
@@ -295,6 +298,44 @@ export interface OpcionesPadron {
   zonas: { id: number; nombre: string; tipo: TipoZona }[];
   rutas: { id: number; nombre: string; zonaId: number }[];
 }
+
+/* ───────────────────────── Zonas y rutas ───────────────────────── */
+
+/** Ruta de lectura: un recorrido dentro de una zona, con su operario. */
+export interface RutaEnZona {
+  id: number;
+  nombre: string;
+  zonaId: number;
+  conexiones: number;
+  operario: { id: number; nombre: string } | null;
+}
+
+export interface ZonaDetalle {
+  id: number;
+  nombre: string;
+  tipo: TipoZona;
+  /** Las de la zona, tengan ruta o no. */
+  conexiones: number;
+  rutas: RutaEnZona[];
+}
+
+export interface ZonasYRutas {
+  zonas: ZonaDetalle[];
+}
+
+const nombreZonaORuta = z.string({ error: 'Escribí el nombre' }).trim().min(2, 'Escribí el nombre').max(80, 'Es demasiado largo');
+
+export const zonaSchema = z.object({
+  nombre: nombreZonaORuta,
+  tipo: z.enum(TIPOS_ZONA, { error: 'Elegí si es urbana o rural' }),
+});
+export type ZonaInput = z.input<typeof zonaSchema>;
+
+export const rutaSchema = z.object({
+  nombre: nombreZonaORuta,
+  zonaId: z.int({ error: 'Elegí la zona' }).positive('Elegí la zona'),
+});
+export type RutaInput = z.input<typeof rutaSchema>;
 
 /* ───────────────────────── Cambios y bajas de un servicio ───────────────────────── */
 

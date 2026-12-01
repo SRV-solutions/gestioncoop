@@ -1,15 +1,18 @@
 // Fichas del padrón: un socio o una conexión con sus servicios, medidores y adherentes, como los ve la oficina.
 import {
+  coberturaDesde,
   cuotaDelMes,
+  formaDeCobro,
   SERVICIOS_CONEXION,
   textoDeMes,
+  type CoberturaSocial,
   type PlanCuotasDetalle,
   type ConexionDetalle,
   type ConexionFicha,
   type SocioDetalle,
 } from '../shared';
 import { BeneficiarioSepelio, Conexion, Medidor, Plan, PlanCuotasModel, Ruta, ServicioConexionModel, Socio, Zona } from '../models';
-import { hoy } from './tarifas';
+import { cargarCarencias, hoy } from './tarifas';
 import { notFound } from './errors';
 
 const ORDEN_SERVICIOS = new Map<string, number>(SERVICIOS_CONEXION.map((s, i) => [s, i]));
@@ -78,6 +81,7 @@ export async function detalleSocio(id: number): Promise<(SocioDetalle & { factur
     ],
   });
   if (!socio) return null;
+  const beneficiarios = [...(socio.beneficiarios ?? [])].sort((a, b) => a.altaEl.localeCompare(b.altaEl));
   return {
     id: socio.id,
     numero: socio.numero,
@@ -89,11 +93,29 @@ export async function detalleSocio(id: number): Promise<(SocioDetalle & { factur
     telefono: socio.telefono,
     estado: socio.estado,
     conexiones: [...(socio.conexiones ?? [])].sort((a, b) => a.numero - b.numero).map(toConexionDetalle),
-    beneficiarios: [...(socio.beneficiarios ?? [])]
-      .sort((a, b) => a.altaEl.localeCompare(b.altaEl))
-      .map((b) => ({ id: b.id, nombre: b.nombre, nroDoc: b.nroDoc, parentesco: b.parentesco, altaEl: b.altaEl, bajaEl: b.bajaEl ?? null })),
+    beneficiarios: beneficiarios.map((b) => ({ id: b.id, nombre: b.nombre, nroDoc: b.nroDoc, parentesco: b.parentesco, altaEl: b.altaEl, bajaEl: b.bajaEl ?? null })),
+    coberturas: coberturasDe(socio.conexiones ?? [], beneficiarios, await cargarCarencias()),
     facturaDigital: socio.facturaDigital,
   };
+}
+
+/**
+ * Servicios sociales del socio y desde cuándo cubren a cada uno: el alta (del servicio, o la del adherente si
+ * es posterior) más los meses de carencia de ese servicio. Los adherentes dados de baja no cuentan.
+ */
+function coberturasDe(conexiones: Conexion[], beneficiarios: BeneficiarioSepelio[], carencias: Record<string, number | undefined>): CoberturaSocial[] {
+  const dia = hoy();
+  const adheridos = beneficiarios.filter((b) => !b.bajaEl || b.bajaEl >= dia);
+  const sociales = conexiones.flatMap((c) => (c.servicios ?? []).filter((s) => formaDeCobro(s.servicio) === 'adherentes' && s.estado !== 'baja'));
+  return ordenarServicios(sociales).map((s) => {
+    const meses = carencias[s.servicio] ?? 0;
+    return {
+      servicio: s.servicio,
+      carenciaMeses: meses,
+      titularDesde: coberturaDesde(s.fechaAlta, meses),
+      adherentes: adheridos.map((b) => ({ id: b.id, desde: coberturaDesde(b.altaEl > s.fechaAlta ? b.altaEl : s.fechaAlta, meses) })),
+    };
+  });
 }
 
 /** Ficha corta de una conexión (la abre el mapa al tocar una casa). */

@@ -86,7 +86,8 @@ beforeAll(async () => {
     await cargarPadron(generarPadron(callesInventadas(), { hogares: 40, semilla }), { cooperativaId: coop.id, planes: PLANES_PRUEBA });
     await cargarTarifas(coop.id, TARIFAS_ARROYO_DEL_MONTE);
     await cargarLecturas(coop.id, { hoy: HOY, semilla, avance: [0.5, 0] });
-    await cargarFacturas(coop.id, { semilla });
+    // Emitidas el día 1: la del último mes ya venció cualquier día que se corra la prueba.
+    await cargarFacturas(coop.id, { semilla, diaEmision: 1 });
     await cargarPagos(coop.id, { semilla });
   }
   await cargarProductos(w.a.id, [

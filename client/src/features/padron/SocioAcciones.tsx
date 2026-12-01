@@ -1,12 +1,13 @@
 // Ficha del socio: adherentes del sepelio, cambio de titular de una conexión y baja del socio.
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { HeartHandshake, Plus, UserX } from 'lucide-react';
+import { Hourglass, HeartHandshake, Plus, UserX } from 'lucide-react';
 import {
   formatDate,
   formatNumber,
   type AdherenteInput,
   type ConexionDetalle,
+  type CoberturaSocial,
   type ConexionFicha,
   type SocioDetalle,
   type SocioListado,
@@ -15,12 +16,31 @@ import {
 import { api } from '../../lib/api';
 import { BuscarSocio } from '../../components/BuscarSocio';
 import { Button, Field, FormAlert } from '../../components/ui';
+import { SERVICIO_CORTO } from '../../components/servicios';
 import { erroresDe, Marco, Pie } from './formularios';
 
 const PARENTESCOS = ['Cónyuge', 'Hijo/a', 'Padre', 'Madre', 'Hermano/a', 'Nieto/a', 'Suegro/a', 'Otro'];
 const hoyLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 /* ───────────────────────── Adherentes ───────────────────────── */
+
+/** «Sepelio desde el 10/07/2026 · Nichos desde el 01/02/2027»: los servicios que todavía no lo cubren. */
+function enCarencia(coberturas: CoberturaSocial[], desdeDe: (c: CoberturaSocial) => string | undefined, hoy: string): string | null {
+  const esperas = coberturas.flatMap((c) => {
+    const desde = desdeDe(c);
+    return desde && desde > hoy ? [`${SERVICIO_CORTO[c.servicio]} desde el ${formatDate(desde)}`] : [];
+  });
+  return esperas.length ? esperas.join(' · ') : null;
+}
+
+function Carencia({ texto }: { texto: string }) {
+  return (
+    <p className="mt-1 flex items-start gap-1.5 text-sm font-medium text-alerta">
+      <Hourglass className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span>En carencia: {texto}</span>
+    </p>
+  );
+}
 
 interface AdherentesProps {
   socio: SocioDetalle;
@@ -33,7 +53,9 @@ export function Adherentes({ socio, puedeEditar, alGuardar }: AdherentesProps) {
   const deBaja = socio.beneficiarios.length - activos.length;
   const [agregando, setAgregando] = useState(false);
   const [dandoDeBaja, setDandoDeBaja] = useState<number | null>(null);
-  if (activos.length === 0 && !puedeEditar) return null;
+  const hoy = hoyLocal();
+  const titular = enCarencia(socio.coberturas, (c) => c.titularDesde, hoy);
+  if (activos.length === 0 && !puedeEditar && !titular) return null;
 
   return (
     <section aria-labelledby="ficha-sepelio" className="space-y-3">
@@ -47,6 +69,11 @@ export function Adherentes({ socio, puedeEditar, alGuardar }: AdherentesProps) {
           </Button>
         )}
       </div>
+      {titular && (
+        <div className="rounded-xl bg-alerta-tenue px-4 py-2.5">
+          <Carencia texto={`al titular, ${titular}`} />
+        </div>
+      )}
       {agregando && (
         <div className="rounded-2xl border border-linea bg-superficie px-4 py-4">
           <AdherenteForm
@@ -72,6 +99,10 @@ export function Adherentes({ socio, puedeEditar, alGuardar }: AdherentesProps) {
                   <p className="text-sm text-tinta-suave">
                     {b.parentesco} · DNI <span className="tabular-nums">{formatNumber(b.nroDoc)}</span> · Desde el {formatDate(b.altaEl)}
                   </p>
+                  {(() => {
+                    const texto = enCarencia(socio.coberturas, (c) => c.adherentes.find((a) => a.id === b.id)?.desde, hoy);
+                    return texto && <Carencia texto={texto} />;
+                  })()}
                 </div>
                 {puedeEditar && dandoDeBaja !== b.id && (
                   <button type="button" onClick={() => setDandoDeBaja(b.id)} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-marca-texto underline">

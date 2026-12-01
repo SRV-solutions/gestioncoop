@@ -507,4 +507,6 @@ export interface TarifasResumen {
   planes: PlanDetalle[];
   productos: ProductoDetalle[];
   parametros: ParametrosFacturacion;
+  /** Meses de carencia de cada servicio social. */
+  carencias: import('./carencia').Carencias;
 }

@@ -48,6 +48,8 @@ export interface ConfigCooperativa {
   energia?: { mayorista: string; generacion: string | null };
   /** Diseño de la factura (lo carga SRV). Si falta, el de siempre. */
   factura?: import('./srv').ModeloFactura;
+  /** Meses de carencia de cada servicio social. Si falta, no hay carencia. */
+  carencias?: import('./carencia').Carencias;
 }
 
 export interface CooperativaPublica {

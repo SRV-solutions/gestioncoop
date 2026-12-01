@@ -5,6 +5,7 @@ import { Op } from 'sequelize';
 import {
   PARAMETROS_FACTURACION_DEFECTO,
   TIMEZONE,
+  type Carencias,
   type ConceptoDetalle,
   type ConfigCooperativa,
   type CuadroDetalle,
@@ -102,6 +103,12 @@ export async function cargarConceptos(rango?: { desde: string; hasta: string }):
 
 export function parametrosDe(config: ConfigCooperativa): ParametrosFacturacion {
   return { ...PARAMETROS_FACTURACION_DEFECTO, ...config.facturacion };
+}
+
+/** Meses de carencia de cada servicio social de la cooperativa en curso. */
+export async function cargarCarencias(): Promise<Carencias> {
+  const coop = await Cooperativa.findByPk(requireCooperativaId());
+  return coop!.configJson.carencias ?? {};
 }
 
 /** Vencimientos, mora y regla de corte de la cooperativa en curso. */

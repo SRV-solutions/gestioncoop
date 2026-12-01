@@ -169,7 +169,7 @@ La pantalla **Tarifas** (administración, gerencia y facturación; solo administ
 - **Impuestos y cargos:** porcentajes (sobre cuota fija + consumo, sobre el subtotal o sobre los intereses), montos
   fijos o montos por unidad consumida; por servicio, categoría y condición frente al IVA. También versionados.
 - **Planes y mora:** abonos de los servicios sin medidor (internet, TV, cloacas, telefonía fija), interés diario,
-  vencimientos y regla de corte sugerido. «Nuevo plan» crea un plan; con su primer plan, el servicio pasa a ser uno de
+  vencimientos, regla de corte sugerido y la carencia de los servicios sociales (meses hasta que cubren, hasta 24). «Nuevo plan» crea un plan; con su primer plan, el servicio pasa a ser uno de
   los que presta la cooperativa.
 - **Mostrador:** los productos que se venden en la caja con recibo (garrafas, hormigón, materiales, un derecho de
   conexión): precio con IVA incluido, si se venden y, en los que lo llevan, el stock. «Stock» registra el ingreso de
@@ -231,14 +231,22 @@ auditoría (`crear`, `editar`, `alta_servicio`, `cambiar_servicio`, `cambio_medi
   sepelio y los servicios sociales: cada uno cobra la cuota del titular más la de cada adherente que sigue al cierre
   del mes. El sepelio va dentro de la factura de luz (si la conexión la tiene); los servicios sociales, cada uno en su
   factura. Con su primer cuadro en Tarifas («Otro servicio»), el servicio pasa a ser de los que presta la cooperativa.
+- **Carencia:** cada servicio social tiene sus meses de carencia (Tarifas → «Planes y mora»). Un adherente queda
+  cubierto desde su alta (o la del servicio, si es posterior) más esos meses; el titular, desde el alta del servicio
+  más esos meses. La ficha marca «En carencia» con la fecha desde la que cubre (`coberturaDesde` en
+  `shared/carencia.ts`). Se paga desde el alta. Como se calcula sobre el alta de cada uno, un cambio rige para todos.
 - **Planes en cuotas** («Gestionar» → «Cuotas en esta factura»): ventas a crédito (electrodomésticos, materiales),
   aporte de capital u otros cargos, con su importe total, la cantidad de cuotas (hasta 60) y el primer mes, que no
   puede ser uno ya facturado. Cada mes la factura de ese servicio suma la cuota que le toca como adicional, aparte del
   consumo («Heladera · cuota 3 de 12»); la última ajusta los centavos (`cuotaDelMes` en `shared/cuotas.ts`). Cancelar
   corta las cuotas que todavía no se facturaron. Para ARCA las cuotas van como no gravadas, salvo que el contador
   defina otro tratamiento para su código (`CUOTA_VENTA`, `CUOTA_CAPITAL`, `CUOTA_OTRO`).
-- **Falta:** zonas y rutas se crean todavía por la carga inicial; tampoco se puede borrar una conexión (se dan de baja
-  sus servicios).
+- **Zonas y rutas** (botón en el encabezado del Padrón; administración y facturación): zonas urbanas o rurales y,
+  dentro de cada una, las rutas de lectura, con cuántas conexiones tiene cada una y quién la lee. Se crean y se
+  renombran; el nombre no se repite (el de una ruta, dentro de su zona). Se borran solo vacías: una zona sin rutas,
+  sin conexiones y sin cortes cargados; una ruta sin conexiones. Una ruta con conexiones no cambia de zona. El
+  operario de cada ruta se asigna en Lecturas.
+- **Falta:** no se puede borrar una conexión (se dan de baja sus servicios); dibujar el área de una zona en el mapa.
 
 ## Lecturas en campo
 
