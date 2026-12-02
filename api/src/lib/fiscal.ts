@@ -20,7 +20,7 @@ import { sequelize } from '../db';
 import { mesCompleto } from '../motor';
 import { ConfigFiscal, Cooperativa } from '../models';
 import { fiscalSimulado, type Autorizacion, type ComprobanteAAutorizar, type ProveedorFiscal, type ResultadoAutorizacion } from '../proveedores/fiscal';
-import { CONCEPTO_SERVICIOS, CONDICION_IVA_RECEPTOR, cbteTipo, docTipo, fechaArca, type AmbienteArca } from './arca/codigos';
+import { CONCEPTO_PRODUCTOS, CONCEPTO_SERVICIOS, CONDICION_IVA_RECEPTOR, cbteTipo, docTipo, fechaArca, type AmbienteArca } from './arca/codigos';
 import { importesArca, ImportesNoCierran, tratamientoSugerido, type RenglonFiscal } from './arca/importes';
 import { ErrorArca, transporteHttps, type Transporte } from './arca/transporte';
 import { leerCertificado, pedirAcceso } from './arca/wsaa';
@@ -93,6 +93,8 @@ interface FilaFiscal {
   punto_venta: number;
   anio: number;
   mes: number;
+  /** `null` = venta de mostrador. */
+  servicio: string | null;
   tipo_doc: string | null;
   nro_doc: string | null;
   condicion_iva: CondicionIva | null;
@@ -107,7 +109,7 @@ interface FilaFiscal {
 /** Lo que ARCA necesita de cada comprobante y no viaja en el lote: receptor, detalle y comprobante asociado. */
 async function datosFiscales(ids: number[], transaction?: Transaction): Promise<Map<number, FilaFiscal>> {
   const filas = await sequelize.query<FilaFiscal>(
-    `SELECT c.id, c.tipo, c.letra, c.punto_venta, c.anio, c.mes,
+    `SELECT c.id, c.tipo, c.letra, c.punto_venta, c.anio, c.mes, c.servicio,
             c.snapshot_json->'titular'->>'tipoDoc' AS tipo_doc, c.snapshot_json->'titular'->>'nroDoc' AS nro_doc,
             c.snapshot_json->'titular'->>'condicionIva' AS condicion_iva,
             o.tipo AS origen_tipo, o.letra AS origen_letra, o.punto_venta AS origen_pv, o.numero AS origen_numero,
@@ -129,9 +131,11 @@ function detalleCae(c: ComprobanteAAutorizar, f: FilaFiscal, cuit: string, trata
   const tipoDoc = docTipo(f.tipo_doc);
   const nroDoc = tipoDoc === 99 ? '0' : (f.nro_doc ?? '').replace(/\D/g, '') || '0';
   const condicion = f.condicion_iva ? CONDICION_IVA_RECEPTOR[f.condicion_iva] : CONDICION_IVA_RECEPTOR.consumidor_final;
+  // Lo de un servicio lleva el período facturado y el vencimiento; una venta de mostrador va como productos, sin fechas.
+  const servicio = f.servicio !== null;
   // El orden de las claves es el que exige ARCA.
   return {
-    Concepto: CONCEPTO_SERVICIOS,
+    Concepto: servicio ? CONCEPTO_SERVICIOS : CONCEPTO_PRODUCTOS,
     DocTipo: tipoDoc === 99 || nroDoc === '0' ? 99 : tipoDoc,
     DocNro: nroDoc,
     CbteDesde: c.numero,
@@ -143,9 +147,13 @@ function detalleCae(c: ComprobanteAAutorizar, f: FilaFiscal, cuit: string, trata
     ImpOpEx: importes.ImpOpEx,
     ImpTrib: importes.ImpTrib,
     ImpIVA: importes.ImpIVA,
-    FchServDesde: fechaArca(periodo.desde),
-    FchServHasta: fechaArca(periodo.hasta),
-    FchVtoPago: fechaArca(c.venceEl && c.venceEl >= c.fecha ? c.venceEl : c.fecha),
+    ...(servicio
+      ? {
+          FchServDesde: fechaArca(periodo.desde),
+          FchServHasta: fechaArca(periodo.hasta),
+          FchVtoPago: fechaArca(c.venceEl && c.venceEl >= c.fecha ? c.venceEl : c.fecha),
+        }
+      : {}),
     MonId: 'PES',
     MonCotiz: 1,
     CondicionIVAReceptorId: condicion,

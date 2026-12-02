@@ -288,7 +288,7 @@ tarifasRouter.put('/productos/:id', soloAdmin, async (req, res) => {
   const input = parse(productoCambioSchema, req.body);
   if (input.stockMinimo != null && producto.stock === null) throw badRequest('Revisá los datos marcados', { stockMinimo: 'Sin control de stock no lleva mínimo' });
   const actual = productoDetalle(producto);
-  const claves = (['nombre', 'precio', 'activo', 'enMostrador', 'unidad', 'stockMinimo'] as const).filter((k) => input[k] !== undefined && actual[k] !== input[k]);
+  const claves = (['nombre', 'precio', 'activo', 'enMostrador', 'unidad', 'stockMinimo', 'alicuotaIva'] as const).filter((k) => input[k] !== undefined && actual[k] !== input[k]);
   if (claves.length) {
     const despues = Object.fromEntries(claves.map((k) => [k, input[k]]));
     await sequelize.transaction(async (transaction) => {

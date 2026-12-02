@@ -457,7 +457,20 @@ export interface ProductoDetalle {
   /** Último costo de compra, sin IVA. */
   costo: string | null;
   bajoMinimo: boolean;
+  /** El IVA que lleva su factura; el precio lo incluye. */
+  alicuotaIva: AlicuotaIva;
 }
+
+/** Las alícuotas de IVA de lo que se vende en el mostrador. */
+export const ALICUOTAS_IVA = ['21', '10.5', '27'] as const;
+export type AlicuotaIva = (typeof ALICUOTAS_IVA)[number];
+export const ALICUOTA_IVA_ETIQUETA: Record<AlicuotaIva, string> = { '21': '21 %', '10.5': '10,5 %', '27': '27 %' };
+const alicuotaIvaSchema = z.enum(ALICUOTAS_IVA, { error: 'Elegí el IVA: 21 %, 10,5 % o 27 %' });
+/** `"21.00"` (como lo devuelve la base) → `"21"`. */
+export const alicuotaIvaDe = (valor: string | number): AlicuotaIva => {
+  const limpio = String(Number(valor));
+  return (ALICUOTAS_IVA as readonly string[]).includes(limpio) ? (limpio as AlicuotaIva) : '21';
+};
 
 const nombreProducto = z.string({ error: 'Escribí el nombre' }).trim().min(2, 'Escribí el nombre').max(80, 'Es demasiado largo');
 
@@ -473,6 +486,7 @@ export const productoNuevoSchema = z
     enMostrador: z.boolean().default(true),
     unidad: unidadSchema.default('u'),
     stockMinimo: stockMinimoSchema.default(null),
+    alicuotaIva: alicuotaIvaSchema.default('21'),
   })
   .refine((p) => p.stock !== null || p.stockMinimo === null, { path: ['stockMinimo'], message: 'Sin control de stock no lleva mínimo' });
 export type ProductoNuevoInput = z.input<typeof productoNuevoSchema>;
@@ -485,6 +499,7 @@ export const productoCambioSchema = z.object({
   enMostrador: z.boolean().optional(),
   unidad: unidadSchema.optional(),
   stockMinimo: stockMinimoSchema.optional(),
+  alicuotaIva: alicuotaIvaSchema.optional(),
 });
 export type ProductoCambioInput = z.input<typeof productoCambioSchema>;
 

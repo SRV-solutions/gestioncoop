@@ -91,7 +91,9 @@ export function leerCodigoDeBarras(codigo: string): { cooperativaId: number; id:
  * —que llevan cada precio, porcentaje y base usados— alcanza para explicar la factura y volver a
  * imprimirla aunque después cambien la tarifa, el domicilio o el titular.
  */
-export interface SnapshotComprobante {
+export interface SnapshotServicio {
+  /** Solo las ventas de mostrador lo llevan. */
+  venta?: never;
   titular: { numero: number; nombre: string; tipoDoc: string; nroDoc: string; condicionIva: CondicionIva };
   conexion: { numero: number; direccion: string; zona: string | null };
   categoria: Categoria | null;
@@ -106,6 +108,19 @@ export interface SnapshotComprobante {
   /** Versiones de tarifa usadas (los cuadros y conceptos en vigencia nunca se editan ni se borran). */
   tarifas: { cuadros: number[]; conceptos: string[]; moraTasaDiaria: string };
 }
+
+/**
+ * Lo que guarda una factura de mostrador (y su nota de crédito): a quién se le vendió, tal como figuraba ese
+ * día. Sin socio, es un consumidor final sin identificar (`numero` vacío, sin documento).
+ */
+export interface SnapshotMostrador {
+  venta: 'mostrador';
+  titular: { numero: number | null; nombre: string; tipoDoc: string; nroDoc: string; condicionIva: CondicionIva };
+  direccion: string | null;
+}
+
+export type SnapshotComprobante = SnapshotServicio | SnapshotMostrador;
+export const esDeMostrador = (s: SnapshotComprobante): s is SnapshotMostrador => s.venta === 'mostrador';
 
 /** El cálculo de un comprobante con la forma que dibuja la pantalla de la factura. */
 export interface CalculoComprobante {
@@ -150,8 +165,8 @@ export interface ComprobanteListado {
 }
 
 export interface ComprobanteDetalle extends ComprobanteListado {
-  titular: SnapshotComprobante['titular'];
-  conexion: SnapshotComprobante['conexion'];
+  titular: SnapshotServicio['titular'];
+  conexion: SnapshotServicio['conexion'];
   categoria: Categoria | null;
   tieneSubsidio: boolean;
   plan: string | null;

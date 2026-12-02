@@ -113,7 +113,8 @@ function codigoDeBarras(doc: Doc, digitos: string, x: number, y: number, alto: n
   return cx - x;
 }
 
-function qr(doc: Doc, texto: string, x: number, y: number, lado: number): void {
+/** Un código QR de `lado` puntos, con la esquina de arriba a la izquierda en (x, y). */
+export function qr(doc: Doc, texto: string, x: number, y: number, lado: number): void {
   const { modules } = QRCode.create(texto, { errorCorrectionLevel: 'M' });
   const celda = lado / modules.size;
   for (let f = 0; f < modules.size; f++) {

@@ -4,6 +4,7 @@
 import Decimal from 'decimal.js';
 import { QueryTypes, type Transaction } from 'sequelize';
 import {
+  alicuotaIvaDe,
   formatMoney,
   letraDe,
   MEDIOS_PAGO,
@@ -27,6 +28,8 @@ import { moverStock } from './deposito';
 import { badRequest, conflict, notFound } from './errors';
 import { reservarNumeros } from './facturacion';
 import { sellarPagos } from './integridad';
+import { anularFacturaDeCobro, facturaDeCobro, facturarVenta } from './mostrador';
+import { hoy } from './tarifas';
 import { requireCooperativaId } from './tenant';
 
 const dinero = (v: Decimal.Value) => new Decimal(v).toFixed(2);
@@ -119,7 +122,8 @@ export async function titularDe(socio: Socio, transaction: Transaction): Promise
 
 /**
  * Registra un cobro del mostrador: aplica el pago a las facturas elegidas (entero o en parte),
- * descuenta el stock de lo vendido y le da al recibo su número. Con la misma `clave` no cobra dos veces.
+ * descuenta el stock de lo vendido, le da al recibo su número y hace la factura de lo vendido (con su
+ * CAE: si ARCA no la autoriza, no se cobra nada). Con la misma `clave` no cobra dos veces.
  */
 export async function registrarCobro(input: CobroInput, usuarioId: number): Promise<{ id: number; repetido: boolean }> {
   const cooperativaId = requireCooperativaId();
@@ -182,6 +186,7 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
 
       const numeracion = { letra: socio ? letraDe(socio.condicionIva) : 'B', puntoVenta: coop!.configJson.puntoVenta };
       const numero = await reservarNumeros({ tipo: 'recibo' satisfies TipoComprobante, ...numeracion }, 1, transaction);
+      const titular = socio ? await titularDe(socio, transaction) : null;
       const pago = await Pago.create(
         {
           cajaId: caja.id,
@@ -196,7 +201,7 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
           vuelto: recibido ? dinero(recibido.minus(total)) : null,
           refExterna: input.medio === 'efectivo' ? null : input.referencia || null,
           clave: input.clave,
-          snapshotJson: { titular: socio ? await titularDe(socio, transaction) : null },
+          snapshotJson: { titular },
         },
         { transaction },
       );
@@ -216,6 +221,23 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
       for (const i of items) {
         await moverStock(i.producto, -i.cantidad, { tipo: 'venta', referencia: `Recibo ${referenciaRecibo(pago)}`, pagoId: pago.id, usuarioId }, transaction);
       }
+      // Lo vendido sale con su factura. Va al final: pedir el CAE es lo único que puede tardar.
+      const factura = items.length
+        ? await facturarVenta(
+            {
+              pago,
+              socioId: socio?.id ?? null,
+              titular: socio
+                ? { numero: socio.numero, nombre: socio.nombre, tipoDoc: socio.tipoDoc, nroDoc: socio.nroDoc, condicionIva: socio.condicionIva }
+                : { numero: null, nombre: 'Consumidor final', tipoDoc: '', nroDoc: '', condicionIva: 'consumidor_final' },
+              direccion: titular?.direccion ?? null,
+              items: items.map((i) => ({ descripcion: i.producto.nombre, cantidad: i.cantidad, importe: i.importe, alicuota: alicuotaIvaDe(i.producto.alicuotaIva) })),
+              fecha: hoy(),
+              usuarioId,
+            },
+            transaction,
+          )
+        : null;
       await writeAudit({
         accion: 'cobrar',
         entidad: 'pago',
@@ -228,6 +250,7 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
           importe: dinero(total),
           comprobantes: aplicaciones.map((a) => ({ id: a.factura.id, importe: dinero(a.importe) })),
           productos: items.map((i) => ({ id: i.producto.id, cantidad: i.cantidad })),
+          factura: factura ? referenciaComprobante(factura) : null,
         },
         transaction,
       });
@@ -244,14 +267,17 @@ export async function registrarCobro(input: CobroInput, usuarioId: number): Prom
 }
 
 /**
- * Anula un cobro: las facturas vuelven a deberse y el stock vuelve al depósito. El recibo no se
- * borra: queda anulado, con quién lo anuló y por qué. El arqueo de una caja ya cerrada no cambia.
+ * Anula un cobro: las facturas vuelven a deberse, el stock vuelve al depósito y la factura de lo vendido
+ * se anula con su nota de crédito. El recibo no se borra: queda anulado, con quién lo anuló y por qué.
+ * El arqueo de una caja ya cerrada no cambia.
  */
 export async function anularCobro(id: number, motivo: string, usuarioId: number): Promise<void> {
   await sequelize.transaction(async (transaction) => {
     const pago = await Pago.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!pago) throw notFound('No encontramos ese cobro');
     if (pago.estado === 'anulado') throw conflict('Ese cobro ya está anulado');
+    // Primero la nota de crédito: si ARCA no la autoriza, el cobro queda como estaba.
+    const nota = await anularFacturaDeCobro(pago, { motivo, fecha: hoy(), usuarioId }, transaction);
 
     const aplicaciones = await PagoAplicacion.findAll({ where: { pagoId: id }, transaction });
     const facturas = aplicaciones.length
@@ -277,7 +303,7 @@ export async function anularCobro(id: number, motivo: string, usuarioId: number)
       entidad: 'pago',
       entidadId: pago.id,
       antes: { estado: 'acreditado', importe: pago.importe, medio: pago.medio, cajaId: pago.cajaId },
-      despues: { estado: 'anulado', motivo, recibo: referenciaRecibo(pago), comprobantes: facturas.map((f) => f.id) },
+      despues: { estado: 'anulado', motivo, recibo: referenciaRecibo(pago), comprobantes: facturas.map((f) => f.id), notaCredito: nota ? referenciaComprobante(nota) : null },
       transaction,
     });
   });
@@ -345,7 +371,7 @@ export async function detalleRecibo(id: number): Promise<ReciboDetalle | null> {
   const [listado] = await listarPagos('pago', id, 1);
   if (!listado) return null;
   const cooperativaId = requireCooperativaId();
-  const [pago, aplicaciones, items] = await Promise.all([
+  const [pago, aplicaciones, items, factura] = await Promise.all([
     Pago.findByPk(id),
     sequelize.query<{ comprobante_id: number; tipo: TipoComprobante; letra: string; punto_venta: number; numero: number; servicio: ServicioConexion; anio: number; mes: number; importe: string; saldo_despues: string }>(
       `SELECT a.comprobante_id, c.tipo, c.letra, c.punto_venta, c.numero, c.servicio, c.anio, c.mes, a.importe, a.saldo_despues
@@ -354,6 +380,7 @@ export async function detalleRecibo(id: number): Promise<ReciboDetalle | null> {
       { replacements: { cooperativaId, id }, type: QueryTypes.SELECT },
     ),
     PagoItem.findAll({ where: { pagoId: id }, order: [['id', 'ASC']] }),
+    facturaDeCobro(id),
   ]);
   if (!pago) return null;
   const anuladoPor = pago.anuladoPor == null ? null : await runUnscoped(() => Usuario.findByPk(pago.anuladoPor!, { attributes: ['nombre'] }));
@@ -379,5 +406,6 @@ export async function detalleRecibo(id: number): Promise<ReciboDetalle | null> {
     items: items.map((i) => ({ descripcion: i.descripcion, cantidad: i.cantidad, unitario: dinero(i.unitario), importe: dinero(i.importe) })),
     aFavor: new Decimal(pago.aFavor).gt(0) ? dinero(pago.aFavor) : null,
     anulacion: pago.estado === 'anulado' ? { motivo: pago.motivoAnulacion ?? '', fecha: pago.anuladoEl!.toISOString(), por: anuladoPor?.nombre ?? null } : null,
+    factura,
   };
 }

@@ -8,7 +8,7 @@ import { api, ApiError, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { Modal } from '../../components/Modal';
 import { Badge, Button, Card, Empty, ErrorState, FormAlert, Skeleton } from '../../components/ui';
-import { ArqueoBadge, BotonesRecibo, dia, documento, hora, MedioBadge, plural } from './piezas';
+import { ArqueoBadge, BotonesRecibo, dia, documento, FacturaDelCobro, hora, MedioBadge, plural } from './piezas';
 
 /* ───────────────────────── Lista de cobros ───────────────────────── */
 
@@ -102,7 +102,12 @@ export function ReciboModal({ id, puedeAnular, onClose, volver }: ReciboModalPro
           <p className="text-tinta">
             Se anula el cobro de <strong className="tabular-nums">{formatMoney(r.importe)}</strong>
             {r.aplicaciones.length > 0 && <>: {r.aplicaciones.length === 1 ? 'la factura vuelve' : `las ${r.aplicaciones.length} facturas vuelven`} a figurar como deuda</>}
-            {r.items.length > 0 && <>{r.aplicaciones.length > 0 ? ' y' : ':'} lo vendido vuelve al stock</>}. El recibo queda anulado, no se borra. No se puede deshacer.
+            {r.items.length > 0 && (
+              <>
+                {r.aplicaciones.length > 0 ? ' y' : ':'} lo vendido vuelve al stock{r.factura && !r.factura.notaCredito && <>, con la nota de crédito de {r.factura.referencia}</>}
+              </>
+            )}
+            . El recibo queda anulado, no se borra. No se puede deshacer.
           </p>
           <div className="space-y-1.5">
             <label htmlFor="motivo-anular-cobro" className="block text-sm font-semibold text-tinta">
@@ -180,6 +185,7 @@ export function ReciboModal({ id, puedeAnular, onClose, volver }: ReciboModalPro
               </li>
             ))}
           </ul>
+          {r.factura && <FacturaDelCobro factura={r.factura} />}
 
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
             <div>

@@ -1,6 +1,6 @@
 // Stock: todo cambio pasa por `moverStock`, que deja el movimiento en el historial con el stock que quedó.
 import type { Transaction } from 'sequelize';
-import type { CompraDetalle, MovimientoStock, ProductoDetalle, ProveedorDetalle, TipoMovimientoStock } from '../shared';
+import { alicuotaIvaDe, type CompraDetalle, type MovimientoStock, type ProductoDetalle, type ProveedorDetalle, type TipoMovimientoStock } from '../shared';
 import { Compra, CompraRenglon, MovimientoStockModel, Producto, Proveedor, Usuario } from '../models';
 
 export const productoDetalle = (p: Producto): ProductoDetalle => ({
@@ -14,6 +14,7 @@ export const productoDetalle = (p: Producto): ProductoDetalle => ({
   stockMinimo: p.stockMinimo ?? null,
   costo: p.costo == null ? null : Number(p.costo).toFixed(2),
   bajoMinimo: p.stock != null && p.stockMinimo != null && p.stock <= p.stockMinimo,
+  alicuotaIva: alicuotaIvaDe(p.alicuotaIva ?? '21'),
 });
 
 interface Movimiento {

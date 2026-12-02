@@ -58,6 +58,8 @@ export class Producto extends Model<InferAttributes<Producto>, InferCreationAttr
   declare stockMinimo: CreationOptional<number | null>;
   /** Último costo de compra, sin IVA. */
   declare costo: CreationOptional<string | null>;
+  /** El IVA que lleva su factura (DECIMAL: «21.00»); el precio lo incluye. */
+  declare alicuotaIva: CreationOptional<string>;
   declare creadoEl: CreationOptional<Date>;
   declare actualizadoEl: CreationOptional<Date>;
 }
@@ -74,6 +76,7 @@ Producto.init(
     unidad: { type: DataTypes.STRING(12), allowNull: false, defaultValue: 'u' },
     stockMinimo: { type: DataTypes.INTEGER, allowNull: true },
     costo: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
+    alicuotaIva: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: '21' },
     creadoEl: DataTypes.DATE,
     actualizadoEl: DataTypes.DATE,
   },

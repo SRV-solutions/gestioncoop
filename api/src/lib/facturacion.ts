@@ -30,17 +30,18 @@ import {
   type MotivoRara,
   type ParametrosFacturacion,
   type ServicioConexion,
-  type SnapshotComprobante,
+  type SnapshotServicio,
   type TipoComprobante,
   type TipoProceso,
   type TramoLectura,
 } from '../shared';
 import { sequelize } from '../db';
-import { Cooperativa, Periodo, Plan, ProcesoFacturacionModel } from '../models';
+import { Comprobante, ComprobanteRenglon, Cooperativa, Periodo, Plan, ProcesoFacturacionModel } from '../models';
 import { calcularFactura, ErrorDeCalculo, mesCompleto, sumarDias } from '../motor';
 import type { ComprobanteAAutorizar } from '../proveedores/fiscal';
 import { proveedorNotificaciones, type AvisoAlSocio } from '../proveedores/notificaciones';
 import { ErrorArca } from './arca/transporte';
+import { writeAudit } from './audit';
 import { currentContext, requestContext } from './context';
 import { conflict, HttpError } from './errors';
 import { proveedorFiscalActual } from './fiscal';
@@ -142,7 +143,7 @@ interface Borrador {
   total_anterior: string | null;
   variacion: string | null;
   error: string | null;
-  snapshot: SnapshotComprobante;
+  snapshot: SnapshotServicio;
   renglones: FacturaCalculada['renglones'];
 }
 
@@ -301,8 +302,8 @@ export async function calcularPrefacturas(o: OpcionesPrefactura): Promise<{ cant
     if (s.servicio === 'sepelio' && conEnergia.has(s.conexion_id)) continue;
     if (s.fecha_baja !== null && s.fecha_baja < rango.desde) continue;
 
-    const titular: SnapshotComprobante['titular'] = { numero: s.socio_numero, nombre: s.nombre, tipoDoc: s.tipo_doc, nroDoc: s.nro_doc, condicionIva: s.condicion_iva };
-    const conexion: SnapshotComprobante['conexion'] = { numero: s.conexion_numero, direccion: s.direccion, zona: s.zona };
+    const titular: SnapshotServicio['titular'] = { numero: s.socio_numero, nombre: s.nombre, tipoDoc: s.tipo_doc, nroDoc: s.nro_doc, condicionIva: s.condicion_iva };
+    const conexion: SnapshotServicio['conexion'] = { numero: s.conexion_numero, direccion: s.direccion, zona: s.zona };
     const plan = s.plan_id === null ? undefined : planPorId.get(s.plan_id);
     const comun = {
       letra: letraDe(s.condicion_iva),
@@ -557,6 +558,74 @@ export async function reservarNumeros(clave: { tipo: TipoComprobante | 'reclamo'
   return fila!.ultimo + 1;
 }
 
+/* ───────────────────────── Nota de crédito ───────────────────────── */
+
+/**
+ * Anula una factura emitida con una nota de crédito por el total (SPEC 6.5): copia su detalle, pide el
+ * CAE y deja la factura anulada, con su registro en auditoría. Corre dentro de la transacción de quien la
+ * pide, con la factura bloqueada: si ARCA la rechaza, falla con `conflict` y no queda nada, ni la nota ni
+ * el número.
+ */
+export async function emitirNotaCredito(factura: Comprobante, o: { motivo: string; fecha: string; usuarioId: number }, transaction: Transaction): Promise<Comprobante> {
+  const numero = await reservarNumeros({ tipo: 'nota_credito', letra: factura.letra, puntoVenta: factura.puntoVenta }, 1, transaction);
+  const creada = await Comprobante.create(
+    {
+      tipo: 'nota_credito',
+      letra: factura.letra,
+      puntoVenta: factura.puntoVenta,
+      numero,
+      socioId: factura.socioId,
+      conexionId: factura.conexionId,
+      servicioConexionId: factura.servicioConexionId,
+      servicio: factura.servicio,
+      anio: factura.anio,
+      mes: factura.mes,
+      periodoId: factura.periodoId,
+      estado: 'emitido',
+      emitidoEl: o.fecha,
+      total: factura.total,
+      saldo: '0',
+      totalServicio: factura.totalServicio,
+      consumo: factura.consumo,
+      estimada: factura.estimada,
+      origenId: factura.id,
+      motivo: o.motivo,
+      snapshotJson: factura.snapshotJson,
+      creadoPor: o.usuarioId,
+    },
+    { transaction },
+  );
+  const renglones = await ComprobanteRenglon.findAll({ where: { comprobanteId: factura.id }, order: [['orden', 'ASC']], transaction });
+  await ComprobanteRenglon.bulkCreate(
+    renglones.map((r) => {
+      const { id: _id, comprobanteId: _c, ...resto } = r.get({ plain: true });
+      return { ...resto, comprobanteId: creada.id };
+    }),
+    { transaction },
+  );
+  // Con el detalle ya cargado, se pide el CAE.
+  const proveedor = await proveedorFiscalActual(transaction);
+  const { autorizados, rechazo } = await proveedor.autorizar(
+    [{ id: creada.id, tipo: 'nota_credito', letra: factura.letra, puntoVenta: factura.puntoVenta, numero, total: factura.total, fecha: o.fecha, venceEl: null }],
+    transaction,
+  );
+  const autorizacion = autorizados.get(creada.id);
+  if (!autorizacion) throw conflict(rechazo?.motivo ?? 'ARCA no autorizó la nota de crédito. Probá de nuevo en un momento.');
+  await creada.update({ cae: autorizacion.cae, caeVence: autorizacion.caeVence, caeAmbiente: autorizacion.ambiente }, { transaction });
+  await sellarComprobantes([creada.id], transaction);
+  const antes = { estado: factura.estado, saldo: factura.saldo };
+  await factura.update({ estado: 'anulado', saldo: '0' }, { transaction });
+  await writeAudit({
+    accion: 'anular_factura',
+    entidad: 'comprobante',
+    entidadId: factura.id,
+    antes,
+    despues: { notaCredito: creada.id, numero, motivo: o.motivo, total: factura.total },
+    transaction,
+  });
+  return creada;
+}
+
 /* ───────────────────────── Emisión ───────────────────────── */
 
 export interface OpcionesEmision {
@@ -698,7 +767,7 @@ export async function avisarFacturas(anio: number, mes: number): Promise<number>
 /** Último día ya facturado: una tarifa nueva no puede regir desde antes (cambiaría facturas emitidas). */
 export async function ultimoDiaFacturado(): Promise<{ anio: number; mes: number; hasta: string } | null> {
   const [fila] = await consulta<{ n: number | null }>(
-    `SELECT max(anio * 12 + mes) AS n FROM comprobantes WHERE cooperativa_id = $cooperativaId AND tipo = 'factura' AND estado <> 'borrador'`,
+    `SELECT max(anio * 12 + mes) AS n FROM comprobantes WHERE cooperativa_id = $cooperativaId AND tipo = 'factura' AND estado <> 'borrador' AND servicio IS NOT NULL`,
     { cooperativaId: requireCooperativaId() },
   );
   if (!fila || fila.n === null) return null;

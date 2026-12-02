@@ -1,7 +1,9 @@
 // Vocabulario de la caja (Fase 5), compartido entre la API y el client: apertura y cierre con
 // arqueo, cobros en el mostrador, recibos y venta de productos.
 import { z } from 'zod';
+import type { AmbienteFiscal } from './fiscal';
 import { normalizarNumero } from './format';
+import type { CondicionIva } from './padron';
 import type { ServicioConexion } from './servicios';
 
 /* ───────────────────────── Dinero sin decimales flotantes ───────────────────────── */
@@ -237,6 +239,34 @@ export interface ReciboDetalle extends PagoListado {
   /** Pago online que no se pudo aplicar entero (una factura ya estaba paga): queda a favor del socio. */
   aFavor: string | null;
   anulacion: { motivo: string; fecha: string; por: string | null } | null;
+  /** La factura de lo que se vendió en este cobro (productos de mostrador); `null` si no vendió nada. */
+  factura: FacturaMostrador | null;
+}
+
+/** La factura de una venta de mostrador, con lo que tiene que llevar impreso. */
+export interface FacturaMostrador {
+  id: number;
+  /** «Fact B 0002-00000123». */
+  referencia: string;
+  letra: string;
+  puntoVenta: number;
+  numero: number;
+  fecha: string;
+  /** El nombre del socio, o «Consumidor final» si se le vendió a alguien sin identificar. */
+  receptor: string;
+  condicionIva: CondicionIva;
+  cae: string | null;
+  caeVence: string | null;
+  caeAmbiente: AmbienteFiscal | null;
+  /** Cada producto con su neto, sin IVA (en una factura A se imprime así). */
+  detalle: { descripcion: string; cantidad: number; neto: string }[];
+  /** Neto gravado, sin IVA. */
+  neto: string;
+  /** El IVA de cada alícuota: en una factura A se discrimina; en una B es el IVA contenido. */
+  iva: { porcentaje: string; base: string; importe: string }[];
+  total: string;
+  /** La nota de crédito que la anuló, cuando se anuló el cobro. */
+  notaCredito: string | null;
 }
 
 export interface CajaDetalle extends CajaResumen {

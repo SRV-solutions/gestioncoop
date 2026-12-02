@@ -31,9 +31,10 @@ export interface DetalleCae {
   ImpOpEx: string;
   ImpTrib: string;
   ImpIVA: string;
-  FchServDesde: string;
-  FchServHasta: string;
-  FchVtoPago: string;
+  /** Solo en servicios (concepto 2 o 3). */
+  FchServDesde?: string;
+  FchServHasta?: string;
+  FchVtoPago?: string;
   MonId: 'PES';
   MonCotiz: 1;
   CondicionIVAReceptorId: number;

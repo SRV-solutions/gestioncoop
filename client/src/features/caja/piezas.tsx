@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Printer, ReceiptText } from 'lucide-react';
-import { formatCuit, formatMoney, formatNumber, LOCALE, MEDIO_PAGO_ETIQUETA, TIMEZONE, type CajaResumen, type MedioPago } from '@shared';
+import { aCentavos, deCentavos, formatCuit, formatMoney, formatNumber, LOCALE, MEDIO_PAGO_ETIQUETA, TIMEZONE, type CajaResumen, type FacturaMostrador, type MedioPago } from '@shared';
 import { abrirPdf, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { Badge, Button } from '../../components/ui';
@@ -16,6 +16,23 @@ export const dia = (iso: string) => diaFmt.format(new Date(iso)).replace('.', ''
 export const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 /** «DNI 99.758.144», «CUIT 30-61099089-0». */
 export const documento = (tipo: string, numero: string) => `${tipo} ${tipo === 'DNI' ? formatNumber(numero) : formatCuit(numero)}`;
+
+/** La factura de lo vendido en un cobro: número, a quién, el IVA, el CAE y, si se anuló, su nota de crédito. */
+export function FacturaDelCobro({ factura: f, className }: { factura: FacturaMostrador; className?: string }) {
+  const iva = deCentavos(f.iva.reduce((t, i) => t + aCentavos(i.importe), 0));
+  return (
+    <p className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-marca-tenue/40 px-4 py-2.5 text-sm text-tinta-suave', className)}>
+      <ReceiptText className="size-4 shrink-0" aria-hidden />
+      <span className="font-semibold text-tinta">{f.referencia}</span>
+      <span>· {f.receptor}</span>
+      <span className="tabular-nums">
+        · {f.letra === 'A' ? 'IVA' : 'IVA contenido'} {formatMoney(iva)}
+      </span>
+      {f.cae && <span className="tabular-nums">· CAE {f.cae}</span>}
+      {f.notaCredito && <span className="font-semibold text-peligro">· Anulada con {f.notaCredito}</span>}
+    </p>
+  );
+}
 
 /** Tecla, como se la nombra en la pantalla: «F2», «Enter». */
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {

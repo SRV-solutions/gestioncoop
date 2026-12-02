@@ -171,8 +171,9 @@ La pantalla **Tarifas** (administración, gerencia y facturación; solo administ
 - **Planes y mora:** abonos de los servicios sin medidor (internet, TV, cloacas, telefonía fija), interés diario,
   vencimientos, regla de corte sugerido y la carencia de los servicios sociales (meses hasta que cubren, hasta 24). «Nuevo plan» crea un plan; con su primer plan, el servicio pasa a ser uno de
   los que presta la cooperativa.
-- **Mostrador:** los productos que se venden en la caja con recibo (garrafas, hormigón, materiales, un derecho de
-  conexión): precio con IVA incluido, si se venden y, en los que lo llevan, el stock. «Stock» registra el ingreso de
+- **Mostrador:** los productos que se venden en la caja (garrafas, hormigón, materiales, un derecho de
+  conexión): precio con IVA incluido, su alícuota (21 %, 10,5 % o 27 %; la define el contador), si se venden y, en los
+  que lo llevan, el stock. «Stock» registra el ingreso de
   mercadería o un ajuste de inventario (nunca queda negativo). La caja descuenta lo vendido y lo devuelve si se anula.
   Los materiales que no se venden, las compras y el historial de cada movimiento están en Depósito.
 - **Simulador:** arma una factura con las tarifas cargadas, sin guardar nada.
@@ -382,9 +383,30 @@ Cómo está hecho (`api/src/lib/caja.ts`, `api/src/modules/caja.routes.ts`):
   (`aCentavos`, `repartirPago` en `api/src/shared/caja.ts`).
 - En la ficha de cada factura (Facturación → Comprobantes) se ven los pagos que recibió.
 
+### Factura de mostrador
+
+Lo que se vende en la caja sale con su **factura**, en el mismo cobro (`lib/mostrador.ts`):
+
+- **A o B según a quién:** la letra del socio (A a un responsable inscripto, B al resto); sin socio, B a consumidor
+  final sin identificar. A una empresa que no es socio y pide factura A hay que cargarla antes en el padrón.
+- **Mismo talonario que las facturas del mes:** ARCA numera por punto de venta y tipo de comprobante, así que la
+  factura de mostrador toma el número siguiente de la factura A o B de la cooperativa. Va a ARCA como **productos**
+  (concepto 1, sin período ni vencimiento), con el neto de cada producto (el precio con IVA dividido por 1 + alícuota,
+  al centavo) y un IVA por alícuota, que es lo cobrado menos el neto: el detalle suma exactamente lo cobrado.
+- **Si ARCA no la autoriza, no se cobra nada:** el cobro entero vuelve atrás (recibo, stock y número) y la caja avisa
+  por qué, para intentarlo de nuevo.
+- **Se imprime con el recibo:** el ticket y el A4 llevan, abajo, la factura con su número, el IVA (discriminado en la
+  A; en la B, el IVA contenido del Régimen de Transparencia Fiscal al Consumidor), el CAE y el QR de ARCA.
+- **Anular el cobro hace la nota de crédito** de la factura; si ARCA no la autoriza, el cobro no se anula. Desde
+  Facturación no se anula: es una venta de la caja.
+- **No se mezcla con los servicios:** una factura de mostrador no tiene servicio (`servicio` vacío) y queda fuera
+  de la facturación del mes, de Comprobantes, del portal del socio, del tablero y de la comisión de SRV. Sí entra en
+  el Libro IVA Digital y en los asientos (la venta por la factura; el cobro la cancela). La integridad controla que
+  cada una esté paga por lo vendido en su cobro.
+
 Pendiente de este módulo: refinanciar una deuda en cuotas (las cuotas de ventas y de capital ya van en la factura);
-cobrar una misma operación con dos medios (hoy son dos cobros); factura de mostrador para la venta de gas (hoy sale
-solo el recibo); que administración cierre la caja que un cajero dejó abierta; planilla de cierre para imprimir.
+cobrar una misma operación con dos medios (hoy son dos cobros); que administración cierre la caja que un cajero dejó
+abierta; planilla de cierre para imprimir.
 El pago online y la conciliación con el banco son de la Fase 6.
 
 ## Banco ortopédico

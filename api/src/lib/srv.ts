@@ -15,8 +15,11 @@ import { SERVICIOS_CONEXION, type ComisionCooperativa, type ComisionVigencia, ty
 import { sequelize } from '../db';
 import type { ComisionSrv } from '../models';
 
-/** Lo que cuenta para la liquidación. Texto fijo: los únicos datos que entran son por `replacements`. */
-const EMITIDOS = `c.tipo IN ('factura', 'nota_debito', 'nota_credito') AND c.estado <> 'borrador' AND c.emitido_el IS NOT NULL`;
+/**
+ * Lo que cuenta para la liquidación: los comprobantes de servicios (lo vendido en el mostrador no paga
+ * comisión). Texto fijo: los únicos datos que entran son por `replacements`.
+ */
+const EMITIDOS = `c.tipo IN ('factura', 'nota_debito', 'nota_credito') AND c.estado <> 'borrador' AND c.emitido_el IS NOT NULL AND c.servicio IS NOT NULL`;
 
 const LIQUIDACION = `
   FROM comprobantes c

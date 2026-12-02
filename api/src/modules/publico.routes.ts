@@ -9,7 +9,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { codigoDeBarras, leerCodigoDeBarras, pasarelaDecisionSchema, type EstadoPagoOnline, type FacturaPublica, type PasarelaDatos } from '../shared';
 import { config } from '../config';
-import { Comprobante, Conexion, Cooperativa, IntentoPago, PasarelaSimulada, Socio } from '../models';
+import { Comprobante, Conexion, Cooperativa, esDeServicio, IntentoPago, PasarelaSimulada, Socio, type ComprobanteDeServicio } from '../models';
 import { runInCooperativa, runUnscoped } from '../lib/context';
 import { findCooperativaBySubdominio, subdominioOf } from '../lib/cooperativas';
 import { conflict, HttpError, notFound, ok, parse } from '../lib/errors';
@@ -46,7 +46,7 @@ async function exigirMismaCooperativa(req: Request, cooperativaId: number): Prom
  * La factura de un código. Además del dígito verificador, el código tiene que coincidir entero
  * (vencimiento e importe): no alcanza con adivinar un número de comprobante.
  */
-async function facturaDelCodigo(req: Request, codigo: string): Promise<{ factura: Comprobante; cooperativaId: number }> {
+async function facturaDelCodigo(req: Request, codigo: string): Promise<{ factura: ComprobanteDeServicio; cooperativaId: number }> {
   const leido = leerCodigoDeBarras(codigo);
   if (!leido) throw notFound('Ese código no es válido. Revisá que esté completo.');
   await exigirMismaCooperativa(req, leido.cooperativaId);
@@ -57,7 +57,8 @@ async function facturaDelCodigo(req: Request, codigo: string): Promise<{ factura
     factura?.tipo === 'factura' &&
     factura.venceEl !== null &&
     codigoDeBarras({ cooperativaId: coop.id, id: factura.id, venceEl: factura.venceEl, total: Number(factura.total).toFixed(2) }) === codigo.replace(/\s/g, '');
-  if (!factura || !coincide) throw notFound('Ese código no es válido. Revisá que esté completo.');
+  // Solo las facturas de un servicio llevan código para pagar (lo de mostrador se paga en la caja).
+  if (!factura || !coincide || !esDeServicio(factura)) throw notFound('Ese código no es válido. Revisá que esté completo.');
   return { factura, cooperativaId: coop.id };
 }
 

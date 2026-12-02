@@ -531,10 +531,13 @@ describe('informes', () => {
     const despues = await tablero({ anio: f!.anio, mes: f!.mes });
     expect(suma(despues.indicadores.facturado, f!.total)).toBe(antes.indicadores.facturado);
     expect(suma(despues.indicadores.deuda, f!.total)).toBe(antes.indicadores.deuda);
+    // Hoy el libro tiene la nota de crédito y la factura de lo vendido en la caja (test de recaudación).
     const hoyLibro = await informe('libro-ventas', M);
-    expect(hoyLibro.total).toBe(1);
-    expect(hoyLibro.filas[0]![columna(hoyLibro, 'comprobante')]).toMatch(/^N\.Cr /);
-    expect(hoyLibro.filas[0]![columna(hoyLibro, 'total')]).toBe(`-${f!.total}`);
+    const deHoy = (prefijo: RegExp) => hoyLibro.filas.filter((x) => prefijo.test(String(x[columna(hoyLibro, 'comprobante')])));
+    expect(hoyLibro.total).toBe(2);
+    expect(deHoy(/^N\.Cr /)).toHaveLength(1);
+    expect(deHoy(/^N\.Cr /)[0]![columna(hoyLibro, 'total')]).toBe(`-${f!.total}`);
+    expect(deHoy(/^Fact /).map((x) => x[columna(hoyLibro, 'servicio')])).toEqual(['Mostrador']);
     // En el libro de su mes la factura sigue, marcada como anulada: el libro no pierde comprobantes.
     const libroMes = await informe('libro-ventas', { anio: f!.anio, mes: f!.mes });
     expect(libroMes.filas.some((x) => x[columna(libroMes, 'estado')] === 'Anulada')).toBe(true);

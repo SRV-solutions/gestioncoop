@@ -1,11 +1,23 @@
-// Productos que se venden en la caja (garrafas, hormigón, materiales): precio, si se venden, y el
-// stock de los que lo llevan. La caja descuenta lo vendido y lo devuelve si se anula el cobro.
+// Productos que se venden en la caja (garrafas, hormigón, materiales): precio, IVA, si se venden, y el
+// stock de los que lo llevan. La caja hace la factura de lo vendido, descuenta el stock y lo devuelve
+// (con la nota de crédito) si se anula el cobro.
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { PackagePlus, ShoppingBasket } from 'lucide-react';
-import { formatMoney, formatNumber, type MovimientoStockInput, type ProductoCambioInput, type ProductoDetalle, type ProductoNuevoInput, type TarifasResumen } from '@shared';
+import {
+  ALICUOTA_IVA_ETIQUETA,
+  ALICUOTAS_IVA,
+  formatMoney,
+  formatNumber,
+  type AlicuotaIva,
+  type MovimientoStockInput,
+  type ProductoCambioInput,
+  type ProductoDetalle,
+  type ProductoNuevoInput,
+  type TarifasResumen,
+} from '@shared';
 import { api } from '../../lib/api';
-import { Badge, Button, Card, Check, Empty, Field, FormAlert } from '../../components/ui';
+import { Badge, Button, Card, Check, Empty, Field, FormAlert, SelectField } from '../../components/ui';
 import { erroresDe, Marco, Pie } from '../padron/formularios';
 
 interface Props {
@@ -64,7 +76,9 @@ export function Mostrador({ datos, puedeEditar, alCambiar }: Props) {
                     <p className="flex flex-wrap items-center gap-2 font-semibold text-tinta">
                       {p.nombre} {!p.activo && <Badge>No se vende</Badge>}
                     </p>
-                    <p className="text-sm text-tinta-suave">{p.stock === null ? 'Sin control de stock' : `Stock: ${formatNumber(p.stock)}`}</p>
+                    <p className="text-sm text-tinta-suave">
+                      {p.stock === null ? 'Sin control de stock' : `Stock: ${formatNumber(p.stock)}`} · IVA {ALICUOTA_IVA_ETIQUETA[p.alicuotaIva]}
+                    </p>
                   </div>
                   <p className="text-lg font-bold tabular-nums text-tinta">{formatMoney(p.precio)}</p>
                   {puedeEditar && (
@@ -86,8 +100,9 @@ export function Mostrador({ datos, puedeEditar, alCambiar }: Props) {
         )}
       </Card>
       <p className="text-sm text-tinta-suave">
-        El precio va con el IVA incluido. Un precio nuevo rige desde el próximo cobro. Las compras a proveedores, los materiales que no se venden y el
-        historial de cada movimiento están en Depósito.
+        El precio va con el IVA incluido. Cada venta sale con su factura (A o B, según el socio; sin socio, B a consumidor final), con el IVA de
+        cada producto. Un precio nuevo rige desde el próximo cobro. Las compras a proveedores, los materiales que no se venden y el historial de
+        cada movimiento están en Depósito.
       </p>
     </section>
   );
@@ -98,19 +113,21 @@ function ProductoNuevo({ alCancelar, alGuardar }: { alCancelar: () => void; alGu
   const [precio, setPrecio] = useState('');
   const [conStock, setConStock] = useState(true);
   const [stock, setStock] = useState('0');
+  const [alicuotaIva, setAlicuotaIva] = useState<AlicuotaIva>('21');
   const pedido = useMutation({ mutationFn: (datos: ProductoNuevoInput) => api.post<ProductoDetalle>('/tarifas/productos', datos), onSuccess: alGuardar });
   const { campos, general } = erroresDe(pedido.error);
   const enviar = (e: FormEvent) => {
     e.preventDefault();
-    pedido.mutate({ nombre, precio, stock: conStock ? ((Number(stock) || stock) as number) : null });
+    pedido.mutate({ nombre, precio, alicuotaIva, stock: conStock ? ((Number(stock) || stock) as number) : null });
   };
   return (
     <Marco titulo="Nuevo producto" onSubmit={enviar}>
       {general && <FormAlert>{general}</FormAlert>}
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
         <Field label="Nombre" autoFocus value={nombre} onChange={(e) => setNombre(e.target.value)} error={campos.nombre} hint="Así sale en el recibo, por ejemplo: «Garrafa 10 kg» o «Hormigón H21 (m³)»." />
-        <Field label="Precio ($)" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} error={campos.precio} />
+        <Field label="Precio ($)" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} error={campos.precio} hint="Con el IVA incluido." />
       </div>
+      <SelectIva valor={alicuotaIva} alCambiar={setAlicuotaIva} error={campos.alicuotaIva} />
       <Check label="Lleva control de stock" checked={conStock} onChange={(e) => setConStock(e.target.checked)} />
       {conStock && <Field label="Stock inicial" inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} error={campos.stock} />}
       <Pie guardando={pedido.isPending} texto="Agregar" alCancelar={alCancelar} />
@@ -122,6 +139,7 @@ function ProductoCambio({ producto, alCancelar, alGuardar }: { producto: Product
   const [nombre, setNombre] = useState(producto.nombre);
   const [precio, setPrecio] = useState(producto.precio.replace('.', ','));
   const [activo, setActivo] = useState(producto.activo);
+  const [alicuotaIva, setAlicuotaIva] = useState<AlicuotaIva>(producto.alicuotaIva);
   const pedido = useMutation({ mutationFn: (datos: ProductoCambioInput) => api.put<ProductoDetalle>(`/tarifas/productos/${producto.id}`, datos), onSuccess: alGuardar });
   const { campos, general } = erroresDe(pedido.error);
   return (
@@ -129,17 +147,31 @@ function ProductoCambio({ producto, alCancelar, alGuardar }: { producto: Product
       titulo={`Cambiar «${producto.nombre}»`}
       onSubmit={(e) => {
         e.preventDefault();
-        pedido.mutate({ nombre, precio, activo });
+        pedido.mutate({ nombre, precio, activo, alicuotaIva });
       }}
     >
       {general && <FormAlert>{general}</FormAlert>}
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
         <Field label="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} error={campos.nombre} />
-        <Field label="Precio ($)" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} error={campos.precio} />
+        <Field label="Precio ($)" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} error={campos.precio} hint="Con el IVA incluido." />
       </div>
+      <SelectIva valor={alicuotaIva} alCambiar={setAlicuotaIva} error={campos.alicuotaIva} />
       <Check label="Se vende en la caja" checked={activo} onChange={(e) => setActivo(e.target.checked)} />
       <Pie guardando={pedido.isPending} texto="Guardar cambios" alCancelar={alCancelar} />
     </Marco>
+  );
+}
+
+/** El IVA con que sale facturado el producto. */
+function SelectIva({ valor, alCambiar, error }: { valor: AlicuotaIva; alCambiar: (v: AlicuotaIva) => void; error?: string }) {
+  return (
+    <SelectField label="IVA" value={valor} onChange={(e) => alCambiar(e.target.value as AlicuotaIva)} error={error} hint="El de la factura. Si no sabés cuál lleva, preguntale al contador.">
+      {ALICUOTAS_IVA.map((a) => (
+        <option key={a} value={a}>
+          {ALICUOTA_IVA_ETIQUETA[a]}
+        </option>
+      ))}
+    </SelectField>
   );
 }
 

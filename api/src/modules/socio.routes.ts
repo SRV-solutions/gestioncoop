@@ -28,7 +28,7 @@ import {
   type TipoComprobante,
 } from '../shared';
 import { sequelize } from '../db';
-import { Comprobante, ComprobanteRenglon, Conexion, CuadroTarifario, Escalon, IntentoPago, Reclamo, ReclamoFoto, ServicioConexionModel, Socio } from '../models';
+import { Comprobante, ComprobanteRenglon, Conexion, esDeServicio, CuadroTarifario, Escalon, IntentoPago, Reclamo, ReclamoFoto, ServicioConexionModel, Socio } from '../models';
 import { writeAudit } from '../lib/audit';
 import { listarPagos, referenciaRecibo } from '../lib/caja';
 import { conflict, idParam, notFound, ok, parse } from '../lib/errors';
@@ -100,11 +100,12 @@ function toFactura(f: FilaFactura, fecha: string): FacturaSocio {
   };
 }
 
-// Condiciones fijas: nunca se arman con texto del pedido.
+// Condiciones fijas: nunca se arman con texto del pedido. Solo los comprobantes de sus servicios: lo que
+// compró en el mostrador lo tiene en el recibo.
 const FILTRO_FACTURAS = {
-  todas: `c.estado <> 'borrador'`,
-  pendientes: `c.tipo = 'factura' AND c.estado = 'emitido' AND c.saldo > 0`,
-  una: `c.id = :id AND c.estado <> 'borrador'`,
+  todas: `c.estado <> 'borrador' AND c.servicio IS NOT NULL`,
+  pendientes: `c.tipo = 'factura' AND c.estado = 'emitido' AND c.saldo > 0 AND c.servicio IS NOT NULL`,
+  una: `c.id = :id AND c.estado <> 'borrador' AND c.servicio IS NOT NULL`,
 } as const;
 
 function facturasDe(socioId: number, filtro: keyof typeof FILTRO_FACTURAS, extra: { id?: number; pagina?: number } = {}): Promise<FilaFactura[]> {
@@ -179,7 +180,7 @@ socioRouter.get('/facturas/:id', async (req, res) => {
   const id = idParam(req);
   const [fila] = await facturasDe(socio.id, 'una', { id });
   const comprobante = fila ? await Comprobante.findByPk(id) : null;
-  if (!fila || !comprobante) throw notFound('No encontramos esa factura');
+  if (!fila || !comprobante || !esDeServicio(comprobante)) throw notFound('No encontramos esa factura');
 
   const snap = comprobante.snapshotJson;
   const n = comprobante.anio * 12 + comprobante.mes;

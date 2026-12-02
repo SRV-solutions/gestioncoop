@@ -49,8 +49,9 @@ export async function emitirFacturasDePrueba(): Promise<EmisionPruebaArca> {
               c.snapshot_json->'titular'->>'condicionIva' AS condicion_iva, s.numero AS socio_numero, s.nombre AS socio_nombre
        FROM comprobantes c JOIN socios s ON s.id = c.socio_id
        WHERE c.cooperativa_id = $cooperativaId AND c.tipo = 'factura' AND c.estado IN ('emitido', 'pagado') AND c.total > 0 AND c.numero IS NOT NULL
+         AND c.servicio IS NOT NULL
          AND c.anio * 12 + c.mes = (SELECT max(anio * 12 + mes) FROM comprobantes
-                                    WHERE cooperativa_id = $cooperativaId AND tipo = 'factura' AND estado IN ('emitido', 'pagado'))
+                                    WHERE cooperativa_id = $cooperativaId AND tipo = 'factura' AND estado IN ('emitido', 'pagado') AND servicio IS NOT NULL)
        ORDER BY c.letra, c.servicio, c.snapshot_json->'titular'->>'condicionIva', c.orden, c.id
      ) m ORDER BY letra, servicio, condicion_iva LIMIT ${MUESTRA}`,
     { bind: { cooperativaId }, type: QueryTypes.SELECT },

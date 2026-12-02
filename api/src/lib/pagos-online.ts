@@ -15,7 +15,7 @@ import {
   type ItemIntento,
 } from '../shared';
 import { sequelize } from '../db';
-import { Comprobante, Cooperativa, IntentoPago, Pago, PagoAplicacion, Socio } from '../models';
+import { Comprobante, Cooperativa, esDeServicio, IntentoPago, Pago, PagoAplicacion, Socio } from '../models';
 import { proveedorNotificaciones } from '../proveedores/notificaciones';
 import { proveedorPagos, type ResultadoPago } from '../proveedores/pagos';
 import { config } from '../config';
@@ -36,13 +36,14 @@ const dinero = (v: Decimal.Value) => new Decimal(v).toFixed(2);
 export async function crearIntentoPago(o: { socio: Socio; comprobanteIds: number[]; origen: 'portal' | 'qr'; usuarioId: number | null }): Promise<IntentoCreado> {
   const facturas = await Comprobante.findAll({ where: { id: o.comprobanteIds, socioId: o.socio.id }, order: [['venceEl', 'ASC'], ['anio', 'ASC'], ['mes', 'ASC'], ['id', 'ASC']] });
   if (facturas.length !== o.comprobanteIds.length) throw notFound('No encontramos una de esas facturas');
-  for (const f of facturas) {
-    if (f.tipo !== 'factura' || f.estado !== 'emitido' || new Decimal(f.saldo).lte(0)) {
+  const deServicio = facturas.map((f) => {
+    if (f.tipo !== 'factura' || !esDeServicio(f) || f.estado !== 'emitido' || new Decimal(f.saldo).lte(0)) {
       throw conflict(f.estado === 'pagado' ? `${referenciaComprobante(f)} ya está pagada. Actualizá la pantalla.` : `${referenciaComprobante(f)} no se puede pagar`);
     }
-  }
+    return f;
+  });
   // Un ítem por factura (SPEC 6.6.1): el socio y la conciliación ven qué se pagó.
-  const items: ItemIntento[] = facturas.map((f) => ({
+  const items: ItemIntento[] = deServicio.map((f) => ({
     comprobanteId: f.id,
     descripcion: `${SERVICIO_ETIQUETA[f.servicio]} ${formatPeriodo(f.mes, f.anio)} · ${referenciaComprobante(f)}`,
     importe: dinero(f.saldo),

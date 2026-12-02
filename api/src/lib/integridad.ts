@@ -432,14 +432,19 @@ async function controlar(a: Anotador): Promise<void> {
   );
   await facturas(
     'saldo_no_cierra',
-    `SELECT c.id, c.tipo, c.letra, c.punto_venta, c.numero, c.saldo::text AS saldo, (GREATEST(c.total, 0) - COALESCE(x.cobrado, 0))::text AS esperado
+    `SELECT c.id, c.tipo, c.letra, c.punto_venta, c.numero, c.saldo::text AS saldo, (GREATEST(c.total, 0) - COALESCE(x.cobrado, 0) - COALESCE(m.cobrado, 0))::text AS esperado
      FROM comprobantes c
      LEFT JOIN LATERAL (
        SELECT sum(pa.importe) AS cobrado FROM pago_aplicaciones pa JOIN pagos p ON p.id = pa.pago_id
        WHERE pa.comprobante_id = c.id AND p.estado = 'acreditado'
      ) x ON TRUE
+     -- Una factura de mostrador la paga lo vendido en el cobro que la hizo.
+     LEFT JOIN LATERAL (
+       SELECT sum(i.importe) AS cobrado FROM pago_items i JOIN pagos p ON p.id = i.pago_id
+       WHERE c.pago_id IS NOT NULL AND p.id = c.pago_id AND p.estado = 'acreditado'
+     ) m ON TRUE
      WHERE c.cooperativa_id = $cooperativaId AND c.tipo = 'factura' AND c.estado IN ('emitido', 'pagado')
-       AND c.saldo <> GREATEST(c.total, 0) - COALESCE(x.cobrado, 0)
+       AND c.saldo <> GREATEST(c.total, 0) - COALESCE(x.cobrado, 0) - COALESCE(m.cobrado, 0)
      ORDER BY c.id`,
     (f) => `Figura un saldo de ${f.saldo} y, por los cobros, debería ser ${f.esperado}.`,
   );

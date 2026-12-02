@@ -34,10 +34,10 @@ import {
 } from '../shared';
 import { config } from '../config';
 import { sequelize } from '../db';
-import { Comprobante, ComprobanteRenglon, Cooperativa, CooperativaImagen, Periodo, ProcesoFacturacionModel } from '../models';
+import { Comprobante, ComprobanteRenglon, Cooperativa, CooperativaImagen, esDeServicio, Periodo, ProcesoFacturacionModel, type ComprobanteDeServicio } from '../models';
 import { writeAudit } from '../lib/audit';
 import { conflict, idParam, notFound, ok, parse } from '../lib/errors';
-import { avisarFacturas, calcularPrefacturas, emitirBorradores, lanzarProceso, reservarNumeros } from '../lib/facturacion';
+import { avisarFacturas, calcularPrefacturas, emitirBorradores, emitirNotaCredito, lanzarProceso } from '../lib/facturacion';
 import { logoParaPdf, sirveParaPdf } from '../lib/imagenes';
 import { controlDeCierre } from '../lib/lecturas';
 import { pdfComprobante } from '../lib/pdf-comprobante';
@@ -45,8 +45,7 @@ import { cargarParametros, hoy } from '../lib/tarifas';
 import { requireCooperativaId } from '../lib/tenant';
 import { requireRole } from '../middlewares/auth';
 import { urlQrFiscal } from '../lib/arca/qr';
-import { configFiscalActual, proveedorFiscalActual } from '../lib/fiscal';
-import { sellarComprobantes } from '../lib/integridad';
+import { configFiscalActual } from '../lib/fiscal';
 
 export const facturacionRouter = Router();
 // Ver: quienes facturan o deciden. Cerrar, calcular, emitir y anular: facturación y administración.
@@ -112,14 +111,14 @@ async function estadoDelMes(): Promise<EstadoFacturacion> {
               count(*) FILTER (WHERE error IS NOT NULL) AS errores,
               max(creado_el) AS calculada_el, to_char(max(emitido_el), 'YYYY-MM-DD') AS emitida_el, to_char(max(vence_el), 'YYYY-MM-DD') AS vence_el
        FROM comprobantes
-       WHERE cooperativa_id = :cooperativaId AND anio = :anio AND mes = :mes AND tipo = 'factura'
+       WHERE cooperativa_id = :cooperativaId AND anio = :anio AND mes = :mes AND tipo = 'factura' AND servicio IS NOT NULL
        GROUP BY servicio, (estado = 'borrador')
        ORDER BY servicio`,
       { replacements, type: QueryTypes.SELECT },
     ),
     sequelize.query<{ letra: string; punto_venta: number; desde: number; hasta: number }>(
       `SELECT letra, punto_venta, min(numero) AS desde, max(numero) AS hasta FROM comprobantes
-       WHERE cooperativa_id = :cooperativaId AND anio = :anio AND mes = :mes AND tipo = 'factura' AND numero IS NOT NULL
+       WHERE cooperativa_id = :cooperativaId AND anio = :anio AND mes = :mes AND tipo = 'factura' AND numero IS NOT NULL AND servicio IS NOT NULL
        GROUP BY letra, punto_venta ORDER BY letra`,
       { replacements, type: QueryTypes.SELECT },
     ),
@@ -229,7 +228,7 @@ facturacionRouter.post('/reabrir', quienFactura, async (_req, res) => {
   if (!periodo || periodo.estado !== 'prefacturado') throw conflict('Ese mes no está pre-facturado');
   const { anio, mes } = periodo;
   if (await ProcesoFacturacionModel.count({ where: { estado: 'en_curso' } })) throw conflict('Hay un trabajo de facturación en marcha. Esperá a que termine.');
-  if (await Comprobante.count({ where: { anio, mes, tipo: 'factura', estado: { [Op.ne]: 'borrador' } } })) {
+  if (await Comprobante.count({ where: { anio, mes, tipo: 'factura', estado: { [Op.ne]: 'borrador' }, servicio: { [Op.ne]: null } } })) {
     throw conflict(`Ya hay facturas emitidas de ${nombreDeMes(anio, mes)}: la lectura no se puede reabrir`);
   }
   await sequelize.transaction(async (transaction) => {
@@ -342,7 +341,8 @@ const VISTA = {
 
 facturacionRouter.get('/comprobantes', async (req, res) => {
   const q = parse(comprobantesQuerySchema, req.query);
-  const donde = ['c.cooperativa_id = :cooperativaId'];
+  // Los de servicios: las facturas de mostrador están en la caja, con su cobro.
+  const donde = ['c.cooperativa_id = :cooperativaId', 'c.servicio IS NOT NULL'];
   if (q.anio !== undefined) donde.push('c.anio = :anio');
   if (q.mes !== undefined) donde.push('c.mes = :mes');
   if (q.servicio) donde.push('c.servicio = :servicio');
@@ -388,7 +388,7 @@ facturacionRouter.get('/comprobantes', async (req, res) => {
 });
 
 /** El cálculo guardado de un comprobante, en la forma que lo dibuja la pantalla. `null` si no se pudo calcular. */
-export function calculoDe(comprobante: Comprobante, renglones: ComprobanteRenglon[]): CalculoComprobante | null {
+export function calculoDe(comprobante: ComprobanteDeServicio, renglones: ComprobanteRenglon[]): CalculoComprobante | null {
   if (comprobante.error) return null;
   const snap = comprobante.snapshotJson;
   return {
@@ -404,7 +404,7 @@ export function calculoDe(comprobante: Comprobante, renglones: ComprobanteRenglo
       (r): Renglon => ({
         grupo: r.grupo,
         codigo: r.codigo,
-        servicio: r.servicio,
+        servicio: r.servicio ?? comprobante.servicio,
         descripcion: r.descripcion,
         cantidad: limpio(r.cantidad ?? null),
         unitario: limpio(r.unitario ?? null),
@@ -419,10 +419,11 @@ export function calculoDe(comprobante: Comprobante, renglones: ComprobanteRenglo
 }
 
 /** Todo lo que se sabe de un comprobante: lo guardado en él más sus renglones. */
-async function detalleDe(id: number): Promise<{ detalle: ComprobanteDetalle; comprobante: Comprobante } | null> {
+async function detalleDe(id: number): Promise<{ detalle: ComprobanteDetalle; comprobante: ComprobanteDeServicio } | null> {
   const cooperativaId = requireCooperativaId();
   const comprobante = await Comprobante.findByPk(id);
-  if (!comprobante) return null;
+  // Una factura de mostrador no tiene período ni conexión: se ve y se imprime con su recibo, en la caja.
+  if (!comprobante || !esDeServicio(comprobante)) return null;
   const [filas, renglones, relacionado, lecturas, pagos] = await Promise.all([
     sequelize.query<FilaComprobante>(`SELECT ${COLUMNAS}, 1 AS total_filas ${DESDE} WHERE c.cooperativa_id = :cooperativaId AND c.id = :id`, {
       replacements: { cooperativaId, id },
@@ -603,65 +604,9 @@ facturacionRouter.post('/comprobantes/:id/nota-credito', quienFactura, async (re
     if (factura.tipo !== 'factura') throw conflict('Solo se puede anular una factura');
     if (factura.estado === 'borrador') throw conflict('Esa factura todavía no está emitida: volvé a calcular en lugar de anularla');
     if (factura.estado === 'anulado') throw conflict('Esa factura ya está anulada');
+    if (factura.servicio === null) throw conflict('Es una venta de mostrador: se anula desde la caja, anulando su cobro.');
     if (factura.estado === 'pagado' || !new Decimal(factura.saldo).eq(factura.total)) throw conflict('Esa factura ya tiene pagos: no se puede anular desde acá');
-
-    const numero = await reservarNumeros({ tipo: 'nota_credito', letra: factura.letra, puntoVenta: factura.puntoVenta }, 1, transaction);
-    const creada = await Comprobante.create(
-      {
-        tipo: 'nota_credito',
-        letra: factura.letra,
-        puntoVenta: factura.puntoVenta,
-        numero,
-        socioId: factura.socioId,
-        conexionId: factura.conexionId,
-        servicioConexionId: factura.servicioConexionId,
-        servicio: factura.servicio,
-        anio: factura.anio,
-        mes: factura.mes,
-        periodoId: factura.periodoId,
-        estado: 'emitido',
-        emitidoEl: fecha,
-        total: factura.total,
-        saldo: '0',
-        totalServicio: factura.totalServicio,
-        consumo: factura.consumo,
-        estimada: factura.estimada,
-        origenId: factura.id,
-        motivo,
-        snapshotJson: factura.snapshotJson,
-        creadoPor: req.auth!.userId,
-      },
-      { transaction },
-    );
-    const renglones = await ComprobanteRenglon.findAll({ where: { comprobanteId: factura.id }, order: [['orden', 'ASC']], transaction });
-    await ComprobanteRenglon.bulkCreate(
-      renglones.map((r) => {
-        const { id: _id, comprobanteId: _c, ...resto } = r.get({ plain: true });
-        return { ...resto, comprobanteId: creada.id };
-      }),
-      { transaction },
-    );
-    // Con el detalle ya cargado, se pide el CAE. Si ARCA la rechaza no queda nada: ni la nota ni el número.
-    const proveedor = await proveedorFiscalActual(transaction);
-    const { autorizados, rechazo } = await proveedor.autorizar(
-      [{ id: creada.id, tipo: 'nota_credito', letra: factura.letra, puntoVenta: factura.puntoVenta, numero, total: factura.total, fecha, venceEl: null }],
-      transaction,
-    );
-    const autorizacion = autorizados.get(creada.id);
-    if (!autorizacion) throw conflict(rechazo?.motivo ?? 'ARCA no autorizó la nota de crédito. Probá de nuevo en un momento.');
-    await creada.update({ cae: autorizacion.cae, caeVence: autorizacion.caeVence, caeAmbiente: autorizacion.ambiente }, { transaction });
-    await sellarComprobantes([creada.id], transaction);
-    const antes = { estado: factura.estado, saldo: factura.saldo };
-    await factura.update({ estado: 'anulado', saldo: '0' }, { transaction });
-    await writeAudit({
-      accion: 'anular_factura',
-      entidad: 'comprobante',
-      entidadId: factura.id,
-      antes,
-      despues: { notaCredito: creada.id, numero, motivo, total: factura.total },
-      transaction,
-    });
-    return creada;
+    return emitirNotaCredito(factura, { motivo, fecha, usuarioId: req.auth!.userId }, transaction);
   });
   ok(res, { id: nota.id, referencia: referenciaComprobante({ tipo: nota.tipo, letra: nota.letra, puntoVenta: nota.puntoVenta, numero: nota.numero }) }, 201);
 });

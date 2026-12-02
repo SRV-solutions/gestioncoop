@@ -1,12 +1,17 @@
 // PDF del recibo de un cobro (SPEC 6.6), en dos tamaños: ticket de 80 mm para la impresora del
-// mostrador y A4 para la común. Se arma al pedirlo, siempre con lo que el cobro tiene guardado.
+// mostrador y A4 para la común. Se arma al pedirlo, siempre con lo que el cobro tiene guardado. Si el
+// cobro vendió productos, lleva también su factura: número, IVA, CAE y el QR de ARCA.
 import PDFDocument from 'pdfkit';
 import { Cooperativa } from '../models';
-import { proveedorFiscalActual } from './fiscal';
+import { urlQrFiscal } from './arca/qr';
+import { configFiscalActual, proveedorFiscalActual } from './fiscal';
 import { detalleRecibo } from './caja';
+import { qr } from './pdf-comprobante';
 import { requireCooperativaId } from './tenant';
 import {
+  CONDICION_IVA_ETIQUETA,
   formatCuit,
+  formatDate,
   formatDateTime,
   formatDni,
   formatMoney,
@@ -14,6 +19,7 @@ import {
   MEDIO_PAGO_ETIQUETA,
   SERVICIO_ETIQUETA,
   type ConfigCooperativa,
+  type FacturaMostrador,
   type FormatoRecibo,
   type ReciboDetalle,
 } from '../shared';
@@ -23,6 +29,8 @@ export interface DatosRecibo {
   recibo: ReciboDetalle;
   /** Sin validez fiscal (proveedor fiscal simulado). */
   simulado: boolean;
+  /** QR de ARCA de la factura de lo vendido (RG 4892); `null` si no hay factura o no la autorizó ARCA. */
+  qrFiscal: string | null;
 }
 
 const TINTA = '#111827';
@@ -63,6 +71,34 @@ function terminar(doc: Doc): Promise<Buffer> {
   doc.end();
   return listo;
 }
+
+/** «0002-00000123». */
+const numeroDe = (f: FacturaMostrador) => `${String(f.puntoVenta).padStart(4, '0')}-${String(f.numero).padStart(8, '0')}`;
+/** Código de ARCA del tipo de comprobante, que va impreso junto a la letra. */
+const CODIGO_FACTURA: Record<string, string> = { A: '001', B: '006' };
+const alicuota = (p: string) => `${p.replace('.', ',')} %`;
+/** «Pérez, Juan · Monotributo»; sin socio, solo «Consumidor final». */
+const receptorDe = (f: FacturaMostrador) => {
+  const condicion = CONDICION_IVA_ETIQUETA[f.condicionIva];
+  return f.receptor === condicion ? f.receptor : `${f.receptor} · ${condicion}`;
+};
+
+/**
+ * Los importes de la factura: en la A, el neto de cada producto, el neto gravado y el IVA de cada alícuota;
+ * en la B (precios con IVA incluido), el IVA contenido (Régimen de Transparencia Fiscal al Consumidor).
+ */
+function importesFactura(f: FacturaMostrador): { nombre: string; importe: string; fuerte?: boolean }[] {
+  const lineas =
+    f.letra === 'A'
+      ? [
+          ...f.detalle.map((d) => ({ nombre: `${d.cantidad} × ${d.descripcion}`, importe: d.neto })),
+          { nombre: 'Neto gravado', importe: f.neto },
+          ...f.iva.map((i) => ({ nombre: `IVA ${alicuota(i.porcentaje)}`, importe: i.importe })),
+        ]
+      : f.iva.map((i) => ({ nombre: `IVA contenido ${alicuota(i.porcentaje)}`, importe: i.importe }));
+  return [...lineas, { nombre: 'Total de la factura', importe: f.total, fuerte: true }];
+}
+const LEY_TRANSPARENCIA = 'Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)';
 
 /** Leyenda bien visible: un recibo anulado o de demostración no puede pasar por bueno. */
 function leyendaDe(d: DatosRecibo): string | null {
@@ -137,6 +173,21 @@ function dibujarTicket(doc: Doc, d: DatosRecibo): number {
   if (r.referenciaPago) par('Operación', r.referenciaPago, { size: 8 });
   if (r.aFavor) par('Queda a tu favor', formatMoney(r.aFavor), { size: 8.5, bold: true });
   raya();
+  if (r.factura) {
+    const f = r.factura;
+    centro(`FACTURA ${f.letra} ${numeroDe(f)}`, { size: 10, bold: true });
+    centro(`Cód. ${CODIGO_FACTURA[f.letra] ?? '—'} · ${formatDate(f.fecha)}`, { size: 7.5 });
+    y = escribir(doc, receptorDe(f), x, y, { size: 7.5, width: w }) + 3;
+    for (const l of importesFactura(f)) par(l.nombre, formatMoney(l.importe), { size: l.fuerte ? 8.5 : 8, bold: l.fuerte });
+    if (f.letra !== 'A') y = escribir(doc, LEY_TRANSPARENCIA, x, y, { size: 6.5, width: w }) + 2;
+    if (f.cae) y = escribir(doc, `CAE ${f.cae} · Vto. ${f.caeVence ? formatDate(f.caeVence) : '—'}`, x, y, { size: 7.5, width: w }) + 2;
+    if (d.qrFiscal) {
+      qr(doc, d.qrFiscal, x + (w - 84) / 2, y + 2, 84);
+      y += 90;
+    }
+    if (f.notaCredito) centro(`Anulada con ${f.notaCredito}`, { size: 8, bold: true });
+    raya();
+  }
   centro('Gracias por su pago', { size: 8.5 });
   centro('Hecho con GestiónCoop · SRV', { size: 6.5 });
   return y + MARGEN_TICKET;
@@ -241,6 +292,36 @@ function pdfA4(d: DatosRecibo): Promise<Buffer> {
     y += 14;
   }
 
+  if (r.factura) {
+    const f = r.factura;
+    const lineas = importesFactura(f);
+    const alto = Math.max(96, 64 + lineas.length * 12 + (f.letra === 'A' ? 0 : 10));
+    y += 8;
+    doc.roundedRect(MARGEN, y, UTIL, alto, 6).lineWidth(0.8).stroke(LINEA);
+    doc.roundedRect(MARGEN + 10, y + 10, 30, 30, 4).lineWidth(1.2).stroke(TINTA);
+    t(f.letra, MARGEN + 10, y + 14, { size: 20, bold: true, width: 30, align: 'center' });
+    t(`Cód. ${CODIGO_FACTURA[f.letra] ?? '—'}`, MARGEN + 4, y + 43, { size: 6.5, color: SUAVE, width: 42, align: 'center' });
+    const xTexto = MARGEN + 52;
+    t(`FACTURA ${f.letra} N° ${numeroDe(f)}`, xTexto, y + 10, { size: 11, bold: true });
+    t(`${formatDate(f.fecha)} · ${receptorDe(f)}`, xTexto, y + 25, { size: 8.5, color: SUAVE, width: UTIL - 160 });
+    let yl = y + 42;
+    for (const l of lineas) {
+      t(l.nombre, xTexto, yl, { size: 8.5, bold: l.fuerte, width: 230 });
+      t(formatMoney(l.importe), xTexto + 234, yl, { size: 8.5, bold: l.fuerte, width: 100, align: 'right' });
+      yl += 12;
+    }
+    if (f.letra !== 'A') {
+      t(LEY_TRANSPARENCIA, xTexto, yl, { size: 7, color: SUAVE });
+      yl += 10;
+    }
+    const pie = [f.cae ? `CAE ${f.cae} · Vto. ${f.caeVence ? formatDate(f.caeVence) : '—'}` : null, f.notaCredito ? `Anulada con ${f.notaCredito}` : null]
+      .filter(Boolean)
+      .join('   ·   ');
+    if (pie) t(pie, xTexto, yl + 2, { size: 8, bold: Boolean(f.notaCredito), color: f.notaCredito ? ROJO : TINTA, width: UTIL - 160 });
+    if (d.qrFiscal) qr(doc, d.qrFiscal, derecha - 86, y + 10, 76);
+    y += alto + 4;
+  }
+
   y += 40;
   doc.moveTo(derecha - 180, y).lineTo(derecha, y).lineWidth(0.6).stroke(TINTA);
   t('Firma y sello', derecha - 180, y + 4, { size: 8, color: SUAVE, width: 180, align: 'center' });
@@ -257,13 +338,31 @@ export function pdfRecibo(d: DatosRecibo, formato: FormatoRecibo): Promise<Buffe
 export async function reciboPdf(id: number, formato: FormatoRecibo): Promise<{ pdf: Buffer; nombre: string; socioId: number | null } | null> {
   const recibo = await detalleRecibo(id);
   if (!recibo) return null;
-  const [coop, proveedor] = await Promise.all([Cooperativa.findByPk(requireCooperativaId()), proveedorFiscalActual()]);
+  const [coop, proveedor, fiscal] = await Promise.all([Cooperativa.findByPk(requireCooperativaId()), proveedorFiscalActual(), configFiscalActual()]);
+  const f = recibo.factura;
+  // El QR de ARCA va en toda factura autorizada por ARCA (en homologación también, para probarlo).
+  const qrFiscal =
+    f?.cae && f.caeAmbiente && f.caeAmbiente !== 'simulado'
+      ? urlQrFiscal({
+          fecha: f.fecha,
+          cuit: fiscal?.cuit ?? coop!.cuit,
+          puntoVenta: f.puntoVenta,
+          tipo: 'factura',
+          letra: f.letra,
+          numero: f.numero,
+          total: f.total,
+          tipoDoc: recibo.titular?.tipoDoc ?? '',
+          nroDoc: recibo.titular?.nroDoc ?? '',
+          cae: f.cae,
+        })
+      : null;
   const pdf = await pdfRecibo(
     {
       cooperativa: { nombre: coop!.nombre, nombreCorto: coop!.nombreCorto, cuit: coop!.cuit, config: coop!.configJson, color: coop!.temaJson.colores.primario },
       recibo,
       // El recibo no pasa por ARCA: dice «demo» mientras la cooperativa no facture en producción.
       simulado: proveedor.simulado,
+      qrFiscal,
     },
     formato,
   );

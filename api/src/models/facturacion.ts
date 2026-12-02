@@ -1,6 +1,6 @@
 // Facturación (Fase 4): comprobantes y renglones, numeradores, trabajos en segundo plano y avisos al socio.
 import { DataTypes, Model, type CreationOptional, type ForeignKey, type InferAttributes, type InferCreationAttributes, type NonAttribute } from 'sequelize';
-import type { AmbienteFiscal, EstadoComprobante, GrupoRenglon, MotivoRara, ServicioConexion, SnapshotComprobante, TipoComprobante, TipoProceso } from '../shared';
+import { esDeMostrador, type AmbienteFiscal, type EstadoComprobante, type GrupoRenglon, type MotivoRara, type ServicioConexion, type SnapshotComprobante, type SnapshotServicio, type TipoComprobante, type TipoProceso } from '../shared';
 import { sequelize } from '../db';
 import { Usuario } from './core';
 import { Periodo } from './lecturas';
@@ -18,10 +18,12 @@ export class Comprobante extends Model<InferAttributes<Comprobante>, InferCreati
   declare puntoVenta: number;
   /** `null` mientras es borrador (pre-factura). */
   declare numero: CreationOptional<number | null>;
-  declare socioId: ForeignKey<Socio['id']>;
+  /** `null` solo en una venta de mostrador a alguien sin identificar. */
+  declare socioId: ForeignKey<Socio['id']> | null;
   declare conexionId: CreationOptional<ForeignKey<Conexion['id']> | null>;
   declare servicioConexionId: CreationOptional<ForeignKey<ServicioConexionModel['id']> | null>;
-  declare servicio: ServicioConexion;
+  /** `null` = venta de mostrador (factura de lo que se vendió en la caja, o su nota de crédito). */
+  declare servicio: ServicioConexion | null;
   declare anio: number;
   declare mes: number;
   declare periodoId: CreationOptional<ForeignKey<Periodo['id']> | null>;
@@ -43,6 +45,8 @@ export class Comprobante extends Model<InferAttributes<Comprobante>, InferCreati
   declare revisadaPor: CreationOptional<ForeignKey<Usuario['id']> | null>;
   declare error: CreationOptional<string | null>;
   declare origenId: CreationOptional<number | null>;
+  /** El cobro que pagó una factura de mostrador. */
+  declare pagoId: CreationOptional<number | null>;
   declare motivo: CreationOptional<string | null>;
   declare cae: CreationOptional<string | null>;
   declare caeVence: CreationOptional<string | null>;
@@ -67,10 +71,10 @@ Comprobante.init(
     letra: { type: DataTypes.STRING(1), allowNull: false },
     puntoVenta: { type: DataTypes.INTEGER, allowNull: false },
     numero: { type: DataTypes.INTEGER, allowNull: true },
-    socioId: { type: DataTypes.INTEGER, allowNull: false },
+    socioId: { type: DataTypes.INTEGER, allowNull: true },
     conexionId: { type: DataTypes.INTEGER, allowNull: true },
     servicioConexionId: { type: DataTypes.INTEGER, allowNull: true },
-    servicio: { type: DataTypes.STRING(12), allowNull: false },
+    servicio: { type: DataTypes.STRING(12), allowNull: true },
     anio: { type: DataTypes.SMALLINT, allowNull: false },
     mes: { type: DataTypes.SMALLINT, allowNull: false },
     periodoId: { type: DataTypes.INTEGER, allowNull: true },
@@ -91,6 +95,7 @@ Comprobante.init(
     revisadaPor: { type: DataTypes.INTEGER, allowNull: true },
     error: { type: DataTypes.STRING(300), allowNull: true },
     origenId: { type: DataTypes.INTEGER, allowNull: true },
+    pagoId: { type: DataTypes.INTEGER, allowNull: true },
     motivo: { type: DataTypes.STRING(200), allowNull: true },
     cae: { type: DataTypes.STRING(20), allowNull: true },
     caeVence: { type: DataTypes.DATEONLY, allowNull: true },
@@ -111,7 +116,8 @@ export class ComprobanteRenglon extends Model<InferAttributes<ComprobanteRenglon
   declare orden: number;
   declare grupo: GrupoRenglon;
   declare codigo: string;
-  declare servicio: ServicioConexion;
+  /** `null` en una venta de mostrador. */
+  declare servicio: ServicioConexion | null;
   declare descripcion: string;
   declare cantidad: CreationOptional<string | null>;
   declare unitario: CreationOptional<string | null>;
@@ -130,7 +136,7 @@ ComprobanteRenglon.init(
     orden: { type: DataTypes.SMALLINT, allowNull: false },
     grupo: { type: DataTypes.STRING(10), allowNull: false },
     codigo: { type: DataTypes.STRING(24), allowNull: false },
-    servicio: { type: DataTypes.STRING(12), allowNull: false },
+    servicio: { type: DataTypes.STRING(12), allowNull: true },
     descripcion: { type: DataTypes.STRING(200), allowNull: false },
     cantidad: { type: DataTypes.DECIMAL(16, 4), allowNull: true },
     unitario: { type: DataTypes.DECIMAL(18, 6), allowNull: true },
@@ -235,6 +241,10 @@ Notificacion.init(
   },
   { sequelize, tableName: 'notificaciones', updatedAt: false },
 );
+
+/** Un comprobante de un servicio (no de una venta de mostrador): tiene socio, servicio y período facturado. */
+export type ComprobanteDeServicio = Comprobante & { socioId: number; servicio: ServicioConexion; snapshotJson: SnapshotServicio };
+export const esDeServicio = (c: Comprobante): c is ComprobanteDeServicio => c.servicio !== null && c.socioId !== null && !esDeMostrador(c.snapshotJson);
 
 Comprobante.hasMany(ComprobanteRenglon, { foreignKey: 'comprobanteId', as: 'renglones', onDelete: 'CASCADE' });
 ComprobanteRenglon.belongsTo(Comprobante, { foreignKey: 'comprobanteId', as: 'comprobante' });

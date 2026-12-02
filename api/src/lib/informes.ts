@@ -176,7 +176,7 @@ async function libroDeVentas(s: Seleccion): Promise<Tabla> {
     punto_venta: number;
     numero: number;
     estado: EstadoComprobante;
-    servicio: ServicioConexion;
+    servicio: ServicioConexion | null;
     socio: string | null;
     nombre: string | null;
     tipo_doc: string | null;
@@ -237,7 +237,7 @@ async function libroDeVentas(s: Seleccion): Promise<Tabla> {
         f.nombre,
         f.tipo_doc && f.nro_doc ? `${f.tipo_doc} ${f.nro_doc}` : null,
         f.condicion_iva ? CONDICION_IVA_ETIQUETA[f.condicion_iva] : null,
-        SERVICIO_ETIQUETA[f.servicio],
+        f.servicio ? SERVICIO_ETIQUETA[f.servicio] : 'Mostrador',
         f.tipo === 'factura' ? ESTADO_COMPROBANTE_ETIQUETA[f.estado] : 'Emitida',
         con(f.neto),
         con(f.iva),
@@ -268,8 +268,8 @@ function anotar(asiento: Asiento, cuenta: string, lado: 'debe' | 'haber', import
 async function asientosDelMes(s: Seleccion): Promise<Tabla> {
   const cooperativaId = requireCooperativaId();
   const rango = mesCompleto(s.periodo.anio, s.periodo.mes);
-  const [renglones, totales, conceptos, medios, aplicado, mostrador] = await Promise.all([
-    consulta<{ tipo: TipoComprobante; grupo: string; codigo: string; servicio: ServicioConexion; porcentaje: string | null; importe: string }>(
+  const [renglones, totales, conceptos, medios, aplicado, mostrador, facturado] = await Promise.all([
+    consulta<{ tipo: TipoComprobante; grupo: string; codigo: string; servicio: ServicioConexion | null; porcentaje: string | null; importe: string }>(
       `SELECT c.tipo, x.grupo, x.codigo, x.servicio, x.porcentaje::text AS porcentaje, sum(x.importe) AS importe
        FROM comprobantes c JOIN comprobante_renglones x ON x.comprobante_id = c.id
        WHERE c.cooperativa_id = :cooperativaId AND c.tipo IN ('factura', 'nota_debito', 'nota_credito') AND c.estado <> 'borrador'
@@ -297,9 +297,19 @@ async function asientosDelMes(s: Seleccion): Promise<Tabla> {
        WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')}`,
       { cooperativaId, ...rango },
     ),
+    // Lo vendido sin factura (cobros de antes de la factura de mostrador): va directo a ventas, con el IVA incluido.
     consulta<{ descripcion: string; importe: string }>(
       `SELECT i.descripcion, sum(i.importe) AS importe FROM pago_items i JOIN pagos p ON p.id = i.pago_id
-       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')} GROUP BY 1 ORDER BY 1`,
+       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')}
+         AND NOT EXISTS (SELECT 1 FROM comprobantes f WHERE f.pago_id = p.id)
+       GROUP BY 1 ORDER BY 1`,
+      { cooperativaId, ...rango },
+    ),
+    // Lo vendido con factura: la venta ya entró por la factura; el cobro la cancela.
+    consulta<{ importe: string | null }>(
+      `SELECT sum(i.importe) AS importe FROM pago_items i JOIN pagos p ON p.id = i.pago_id
+       WHERE p.cooperativa_id = :cooperativaId AND p.estado = 'acreditado' AND ${entreDias('p.cobrado_el')}
+         AND EXISTS (SELECT 1 FROM comprobantes f WHERE f.pago_id = p.id)`,
       { cooperativaId, ...rango },
     ),
   ]);
@@ -310,6 +320,7 @@ async function asientosDelMes(s: Seleccion): Promise<Tabla> {
     if (r.codigo.startsWith('IVA')) return `IVA débito fiscal ${formatPorcentaje(r.porcentaje ?? '0')}`;
     if (r.grupo === 'recargo') return 'Intereses por mora';
     if (CUENTA_DE_CUOTA[r.codigo]) return CUENTA_DE_CUOTA[r.codigo]!;
+    if (r.servicio === null) return 'Ventas de mostrador';
     return nombreDeConcepto.get(r.codigo) ?? `Ventas · ${SERVICIO_ETIQUETA[r.servicio]}`;
   };
 
@@ -329,6 +340,7 @@ async function asientosDelMes(s: Seleccion): Promise<Tabla> {
   const cobranzas: Asiento = new Map();
   for (const m of medios) anotar(cobranzas, `Caja y bancos · ${MEDIO_PAGO_ETIQUETA[m.medio]}`, 'debe', m.importe);
   if (aplicado[0]?.importe) anotar(cobranzas, DEUDORES, 'haber', aplicado[0].importe);
+  if (facturado[0]?.importe) anotar(cobranzas, DEUDORES, 'haber', facturado[0].importe);
   for (const v of mostrador) anotar(cobranzas, `Ventas de mostrador · ${v.descripcion}`, 'haber', v.importe);
 
   /** Primero el debe y después el haber, como se escribe un asiento. */
@@ -340,7 +352,7 @@ async function asientosDelMes(s: Seleccion): Promise<Tabla> {
   return {
     columnas: [col('asiento', 'Asiento', 'texto', 18), col('cuenta', 'Cuenta', 'texto', 34), col('debe', 'Debe', 'dinero', 14, true), col('haber', 'Haber', 'dinero', 14, true)],
     filas: [...filasDe('Ventas del mes', ventas), ...filasDe('Notas de crédito del mes', notas), ...filasDe('Cobranzas del mes', cobranzas)],
-    nota: 'Ventas y notas de crédito por fecha de emisión; cobranzas por fecha de cobro. Las ventas de mostrador van con el IVA incluido. Las cuentas son genéricas: el contador las asocia a su plan de cuentas.',
+    nota: 'Ventas y notas de crédito por fecha de emisión; cobranzas por fecha de cobro. Las ventas de mostrador entran por su factura; las de antes de facturarlas, con el IVA incluido. Las cuentas son genéricas: el contador las asocia a su plan de cuentas.',
   };
 }
 

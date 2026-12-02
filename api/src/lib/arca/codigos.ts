@@ -60,6 +60,8 @@ export function alicuotaIva(porcentaje: string | number): number {
 
 /** «Servicios»: llevan período facturado y vencimiento de pago. Es lo que factura una cooperativa. */
 export const CONCEPTO_SERVICIOS = 2;
+/** «Productos»: lo que se vende en el mostrador (garrafas, hormigón, materiales). Sin período ni vencimiento. */
+export const CONCEPTO_PRODUCTOS = 1;
 
 /** Fecha `AAAA-MM-DD` → `AAAAMMDD` (el formato de ARCA). */
 export const fechaArca = (fecha: string) => fecha.slice(0, 10).replace(/-/g, '');

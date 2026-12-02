@@ -44,7 +44,8 @@ import { hoy } from './tarifas';
 import { requireCooperativaId } from './tenant';
 
 /** Facturas que cuentan: emitidas o pagas. Las anuladas (con su nota de crédito) quedan afuera. */
-export const FACTURAS_VALIDAS = `c.tipo = 'factura' AND c.estado IN ('emitido', 'pagado')`;
+/** Facturas de servicios que cuentan: emitidas, sin anular. Lo vendido en el mostrador no entra. */
+export const FACTURAS_VALIDAS = `c.tipo = 'factura' AND c.estado IN ('emitido', 'pagado') AND c.servicio IS NOT NULL`;
 const MESES_SERIE = 12;
 
 export interface FiltroDatos {

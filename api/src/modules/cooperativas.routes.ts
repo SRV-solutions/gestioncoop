@@ -124,7 +124,7 @@ async function disenoDe(coop: Cooperativa): Promise<DisenoFactura> {
   const [imagenes, muestra] = await runInCooperativa(coop.id, () =>
     Promise.all([
       CooperativaImagen.findAll({ attributes: ['tipo'] }),
-      Comprobante.count({ where: { tipo: 'factura', estado: { [Op.in]: ['emitido', 'pagado'] } } }),
+      Comprobante.count({ where: { tipo: 'factura', estado: { [Op.in]: ['emitido', 'pagado'] }, servicio: { [Op.ne]: null } } }),
     ]),
   );
   return {
@@ -259,7 +259,7 @@ cooperativasRouter.post('/:id/factura/muestra', async (req, res: Response) => {
   const modelo = req.body && Object.keys(req.body as object).length ? parse(modeloFacturaSchema, req.body) : undefined;
   const r = await runInCooperativa(coop.id, async () => {
     const ultima = await Comprobante.findOne({
-      where: { tipo: 'factura', estado: { [Op.in]: ['emitido', 'pagado'] } },
+      where: { tipo: 'factura', estado: { [Op.in]: ['emitido', 'pagado'] }, servicio: { [Op.ne]: null } },
       order: [['emitidoEl', 'DESC'], ['id', 'DESC']],
       attributes: ['id'],
     });

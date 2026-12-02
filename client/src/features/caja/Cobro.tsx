@@ -28,7 +28,7 @@ import { api, errorMessage, qs } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { SERVICIO_CORTO, SERVICIO_ICON } from '../../components/servicios';
 import { Badge, Button, Card, Empty, ErrorState, FormAlert, Skeleton } from '../../components/ui';
-import { BotonesRecibo, CampoImporte, documento, Kbd, plural, useDemorado } from './piezas';
+import { BotonesRecibo, CampoImporte, documento, FacturaDelCobro, Kbd, plural, useDemorado } from './piezas';
 
 type Fase = { paso: 'buscar' } | { paso: 'cuenta'; socioId: number | null; comprobanteId: number | null } | { paso: 'recibo'; recibo: ReciboDetalle };
 
@@ -438,7 +438,7 @@ function Formulario({ cuenta, productos, comprobanteId, alCobrar, alCancelar }: 
             <p className="truncate text-sm text-tinta-suave">
               {cuenta
                 ? [`Socio ${cuenta.socio.numero}`, documento(cuenta.socio.tipoDoc, cuenta.socio.nroDoc), cuenta.socio.direccion, cuenta.socio.telefono].filter(Boolean).join(' · ')
-                : 'A alguien que no es socio: el recibo sale sin nombre.'}
+                : 'A alguien que no es socio: el recibo sale sin nombre y la factura, B a consumidor final.'}
             </p>
             {ultimoPago && (
               <p className="mt-0.5 truncate text-sm text-tinta-suave">
@@ -760,6 +760,7 @@ function Cobrado({ recibo: r, alSeguir }: { recibo: ReciboDetalle; alSeguir: () 
           </li>
         ))}
       </ul>
+      {r.factura && <FacturaDelCobro factura={r.factura} className="mx-auto mt-3 max-w-md text-left" />}
 
       <div className="mt-7 flex flex-wrap items-start justify-center gap-3">
         <BotonesRecibo id={r.id} principal />
